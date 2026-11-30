@@ -1,0 +1,194 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>SOC Applications</title>
+
+    <style>
+        :root {
+            --blue: #4275a1;
+            --dark-blue: #194e79;
+            --orange: #f36c21;
+            --background: #f5f6f8;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: var(--background);
+            color: #222;
+        }
+
+        header {
+            text-align: center;
+            background: white;
+            padding: 30px 20px;
+            border-bottom: 4px solid var(--orange);
+        }
+
+        .brand {
+            color: var(--dark-blue);
+            font-size: 34px;
+            font-weight: 800;
+            letter-spacing: 7px;
+        }
+
+        .brand span {
+            color: var(--orange);
+        }
+
+        h1 {
+            font-size: 30px;
+            font-weight: 500;
+            margin: 15px 0 5px;
+        }
+
+        .subtitle {
+            color: #666;
+            font-size: 15px;
+        }
+
+        main {
+            max-width: 1150px;
+            margin: 30px auto;
+            padding: 0 20px;
+        }
+
+        .section-heading {
+            background: white;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            padding: 15px 20px;
+            margin-bottom: 15px;
+            font-weight: bold;
+        }
+
+        .applications {
+            display: grid;
+            grid-template-columns:
+                repeat(auto-fit, minmax(280px, 1fr));
+            gap: 18px;
+        }
+
+        .application {
+            display: block;
+            background: var(--blue);
+            color: white;
+            text-decoration: none;
+            border-radius: 5px;
+            padding: 20px;
+            min-height: 105px;
+            transition: background 0.15s,
+                        transform 0.15s;
+        }
+
+        .application:hover {
+            background: var(--dark-blue);
+            transform: translateY(-2px);
+        }
+
+        .application-title {
+            display: block;
+            font-size: 18px;
+            font-weight: bold;
+            margin-bottom: 9px;
+        }
+
+        .application-description {
+            font-size: 14px;
+            line-height: 1.5;
+            font-style: italic;
+        }
+
+        footer {
+            text-align: center;
+            color: #777;
+            padding: 35px 20px;
+            font-size: 12px;
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <div class="brand">TRI<span>●</span>MET</div>
+    <h1>SOC Applications</h1>
+    <div class="subtitle">
+        Security Operations Center
+    </div>
+</header>
+
+<main>
+    <div class="section-heading">
+        Available Applications
+    </div>
+
+    <div class="applications" id="applications"></div>
+</main>
+
+<footer>
+    Security Operations Center |
+    SOC Applications V1.0.0
+</footer>
+
+<script>
+    const applications = [
+        {
+            name: "Blue Light Phone Checks",
+            description:
+                "Weekly phone inspections and reporting",
+            url:
+                "https://mercerltrimet.github.io/BlueLightPhoneChecks/",
+            newTab: true
+        },
+        {
+            name: "SOC Supply Requests",
+            description:
+                "Submit supply requests, track orders and view history",
+            url: "./supplies/",
+            newTab: false
+        }
+    ];
+
+    const container =
+        document.getElementById("applications");
+
+    applications.forEach(app => {
+        const link = document.createElement("a");
+
+        link.className = "application";
+        link.href = app.url;
+
+        if (app.newTab) {
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+        }
+
+        const title = document.createElement("span");
+        title.className = "application-title";
+        title.textContent = app.name;
+
+        const description =
+            document.createElement("span");
+
+        description.className =
+            "application-description";
+
+        description.textContent = app.description;
+
+        link.append(title, description);
+        container.appendChild(link);
+    });
+</script>
+
+</body>
+</html>
