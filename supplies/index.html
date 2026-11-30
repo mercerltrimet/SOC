@@ -1,51 +1,12 @@
 
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>SOC Supply Requests</title>
-
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            background: #f5f6f8;
-            margin: 0;
-            color: #222;
-        }
-
-        header {
-            background: #194e79;
-            color: white;
-            padding: 25px;
-            border-bottom: 4px solid #f36c21;
-        }
-
-        header h1 {
-            margin: 12px 0 0;
-        }
-
-        header a {
-            color: white;
-            text-decoration: none;
-        }
-
-        main {
-            max-width: 1000px;
-            margin: 30px auto;
-            padding: 25px;
-            background: white;
-            border: 1px solid #ddd;
-            border-radius: 6px;
-        }
-
-        .notice {
-            padding: 20px;
-            background: #edf3f8;
-            border-left: 4px solid #4275a1;
-        }
-    </style>
+    <link rel="stylesheet" href="../style.css">
 </head>
 
 <body>
@@ -53,17 +14,222 @@
 <header>
     <a href="../">← SOC Applications</a>
     <h1>SOC Supply Requests</h1>
+    <p>Security Operations Center</p>
 </header>
 
 <main>
-    <h2>Supply Request Management</h2>
 
-    <div class="notice">
-        This application is currently being developed.
-        Live supply requests and order tracking will
-        be available once Firebase has been configured.
-    </div>
+    <p id="message" role="status"></p>
+
+    <section id="login" class="panel">
+
+        <h2>Employee sign in</h2>
+
+        <form id="loginForm">
+
+            <div class="fields">
+
+                <label>
+                    Email
+                    <input id="email"
+                           type="email"
+                           required
+                           autocomplete="username">
+                </label>
+
+                <label>
+                    Password
+                    <input id="password"
+                           type="password"
+                           required
+                           autocomplete="current-password">
+                </label>
+
+            </div>
+
+            <div class="bar">
+                <button>Sign in</button>
+                <button type="button"
+                        class="secondary"
+                        id="reset">
+                    Reset password
+                </button>
+            </div>
+
+        </form>
+
+    </section>
+
+    <section id="app" hidden>
+
+        <div class="bar">
+            <span id="identity"></span>
+            <span id="connection"></span>
+            <button id="logout" class="secondary">
+                Sign out
+            </button>
+        </div>
+
+        <div class="stats">
+
+            <div>
+                Needs ordering
+                <strong id="pending">0</strong>
+            </div>
+
+            <div>
+                Awaiting delivery
+                <strong id="ordered">0</strong>
+            </div>
+
+            <div>
+                Received
+                <strong id="received">0</strong>
+            </div>
+
+        </div>
+
+        <section class="panel">
+
+            <h2>New supply request</h2>
+
+            <form id="requestForm">
+
+                <div class="fields">
+
+                    <label>
+                        Requested by
+                        <input id="name"
+                               required
+                               maxlength="100">
+                    </label>
+
+                    <label>
+                        Item description
+                        <input id="item"
+                               required
+                               maxlength="160">
+                    </label>
+
+                    <label>
+                        Quantity
+                        <input id="qty"
+                               type="number"
+                               min="1"
+                               max="100000"
+                               step="1"
+                               value="1"
+                               required>
+                    </label>
+
+                    <label>
+                        Reason for request
+                        <input id="reason"
+                               required
+                               maxlength="500">
+                    </label>
+
+                </div>
+
+                <p id="duplicate" role="status"></p>
+
+                <button id="submit">
+                    Submit request
+                </button>
+
+            </form>
+
+        </section>
+
+        <section class="panel">
+
+            <div class="bar" id="tabs">
+
+                <button data-tab="active"
+                        aria-pressed="true">
+                    Active requests
+                </button>
+
+                <button data-tab="archive"
+                        aria-pressed="false">
+                    Received archive
+                </button>
+
+                <button data-tab="history"
+                        aria-pressed="false">
+                    Supply history
+                </button>
+
+                <button data-tab="all"
+                        aria-pressed="false">
+                    All requests
+                </button>
+
+            </div>
+
+            <div class="bar">
+
+                <input id="search"
+                       placeholder="Search requests or supplies"
+                       aria-label="Search">
+
+                <button id="export"
+                        class="secondary"
+                        hidden>
+                    Export CSV
+                </button>
+
+            </div>
+
+            <div class="scroll">
+
+                <table>
+                    <thead id="head"></thead>
+                    <tbody id="rows"></tbody>
+                </table>
+
+            </div>
+
+        </section>
+
+    </section>
+
 </main>
+
+<dialog id="edit">
+
+    <form id="editForm">
+
+        <h2 id="editTitle"></h2>
+
+        <label>
+            Date
+            <input id="actionDate"
+                   type="date"
+                   required>
+        </label>
+
+        <div class="bar">
+
+            <button>Save</button>
+
+            <button type="button"
+                    id="cancel"
+                    class="secondary">
+                Cancel
+            </button>
+
+        </div>
+
+    </form>
+
+</dialog>
+
+<footer>
+    SOC Supply Requests · V1.0.0
+</footer>
+
+<script type="module" src="app.js"></script>
 
 </body>
 </html>
