@@ -1,12 +1,40 @@
 
 // ============================================================
-// SOC SUPPLY REQUESTS V1.0.3
-// Complete application - Request ID removed from display
+// SOC SUPPLY REQUESTS V1.0.4
+// Anonymous employee access
+// Manager-only login
+// Preset supplies and custom items
 // ============================================================
 
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
-import { getDatabase, ref, onValue, push, set, runTransaction, serverTimestamp, get } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
+import {
+    initializeApp
+} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
+
+import {
+    getAuth,
+    signInAnonymously,
+    signInWithEmailAndPassword,
+    onAuthStateChanged,
+    signOut,
+    sendPasswordResetEmail
+} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+
+import {
+    getDatabase,
+    ref,
+    onValue,
+    push,
+    set,
+    runTransaction,
+    serverTimestamp,
+    get
+} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
+
+
+// ============================================================
+// FIREBASE CONFIGURATION
+// SOC APPLICATIONS ONLY
+// ============================================================
 
 const config = {
     apiKey: 'AIzaSyBAprn7WzVmbkob-v14kNpBYUYizNmW3ZA',
@@ -21,12 +49,18 @@ const config = {
 const app = initializeApp(config);
 const auth = getAuth(app);
 const db = getDatabase(app);
+
 const base = 'soc/supply_requests';
+
+
+// ============================================================
+// APPLICATION VARIABLES
+// ============================================================
 
 const $ = id => document.getElementById(id);
 
-const msg = s => {
-    $('message').textContent = s;
+const msg = text => {
+    $('message').textContent = text;
 };
 
 const today = () =>
@@ -37,16 +71,23 @@ const today = () =>
         day: '2-digit'
     }).format(new Date());
 
-const norm = s =>
-    s.trim().toLowerCase().replace(/\s+/g, ' ');
+const norm = text =>
+    String(text ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, ' ');
 
 let records = [];
 let role = '';
 let tab = 'active';
 let connected = false;
+let loaded = false;
 let unsubs = [];
 let edit = null;
 let epoch = 0;
+let submitting = false;
+let signingIn = false;
+let savingEdit = false;
 
 const status = r =>
     r.arrived
@@ -61,35 +102,90 @@ const status = r =>
 // ============================================================
 
 function updateControls() {
-    $('submit').disabled = !connected || !role;
+
+    $('submit').disabled =
+        !connected ||
+        !loaded ||
+        !role ||
+        submitting ||
+        signingIn;
 
     $('connection').textContent = connected
-        ? '● Live connection'
-        : '○ Offline — saving disabled';
+        ? loaded
+            ? '● Live connection'
+            : 'Loading requests...'
+        : '○ Connecting — saving disabled';
+
+    $('managerLogin').disabled = signingIn;
+    $('logout').disabled = signingIn;
+    $('signInButton').disabled = signingIn;
+
 }
 
 
 // ============================================================
-// LOGIN
+// MANAGER LOGIN PANEL
+// ============================================================
+
+$('managerLogin').onclick = () => {
+
+    $('login').hidden = !$('login').hidden;
+
+    if (!$('login').hidden) {
+        $('email').focus();
+    }
+
+};
+
+$('closeLogin').onclick = () => {
+
+    $('login').hidden = true;
+    $('password').value = '';
+
+};
+
+
+// ============================================================
+// MANAGER AUTHENTICATION
 // ============================================================
 
 $('loginForm').onsubmit = async e => {
+
     e.preventDefault();
 
+    if (signingIn) return;
+
+    signingIn = true;
+
+    updateControls();
+
+    const email = $('email').value.trim();
+    const password = $('password').value;
+
     try {
-        msg('');
+
+        msg('Signing in...');
 
         await signInWithEmailAndPassword(
             auth,
-            $('email').value.trim(),
-            $('password').value
+            email,
+            password
         );
 
         $('password').value = '';
 
-    } catch (e) {
-        msg('Sign-in failed: ' + e.message);
+    } catch (error) {
+
+        msg('Sign-in failed: ' + error.message);
+
+    } finally {
+
+        signingIn = false;
+
+        updateControls();
+
     }
+
 };
 
 
@@ -98,139 +194,344 @@ $('loginForm').onsubmit = async e => {
 // ============================================================
 
 $('reset').onclick = async () => {
+
+    const email = $('email').value.trim();
+
+    if (!email) {
+        return msg('Enter your manager email first.');
+    }
+
     try {
-        await sendPasswordResetEmail(
-            auth,
-            $('email').value.trim()
-        );
+
+        await sendPasswordResetEmail(auth, email);
 
         msg(
-            'If this account is eligible, ' +
-            'a reset email has been requested.'
+            'If the account is eligible, ' +
+            'a password reset email has been requested.'
         );
 
-    } catch (e) {
-        msg(e.message);
-    }
-};
+    } catch (error) {
 
-$('logout').onclick = () => signOut(auth);
+        msg('Password reset failed: ' + error.message);
+
+    }
+
+};
 
 
 // ============================================================
-// AUTHENTICATION AND USER ROLES
+// MANAGER LOGOUT
+// Returns automatically to employee mode.
+// ============================================================
+
+$('logout').onclick = async () => {
+
+    if (signingIn) return;
+
+    try {
+
+        $('login').hidden = true;
+        $('password').value = '';
+
+        await signOut(auth);
+
+    } catch (error) {
+
+        msg('Logout failed: ' + error.message);
+
+    }
+
+};
+
+
+// ============================================================
+// AUTHENTICATION AND USER PERMISSIONS
 // ============================================================
 
 onAuthStateChanged(auth, async user => {
 
     const token = ++epoch;
 
-    unsubs.forEach(f => f());
+    unsubs.forEach(stop => stop());
 
     unsubs = [];
     role = '';
     records = [];
     connected = false;
+    loaded = false;
+    edit = null;
 
-    updateControls();
+    $('identity').textContent = 'Connecting...';
+    $('identity').classList.remove('manager-label');
 
-    $('app').hidden = true;
-    $('login').hidden = !!user;
+    $('managerLogin').hidden = false;
+    $('logout').hidden = true;
+    $('export').hidden = true;
 
     if ($('edit').open) {
         $('edit').close();
     }
 
-    if (!user) return;
+    updateControls();
+    render();
+
+
+    // No existing session:
+    // Automatically create an anonymous employee session.
+
+    if (!user) {
+
+        try {
+
+            await signInAnonymously(auth);
+
+        } catch (error) {
+
+            if (token === epoch) {
+
+                msg(
+                    'Employee connection failed: ' +
+                    error.message
+                );
+
+            }
+
+        }
+
+        return;
+
+    }
+
 
     try {
-        const snap = await get(
-            ref(db, 'soc/users/' + user.uid)
-        );
+
+        // Anonymous users receive employee access.
+
+        if (user.isAnonymous) {
+
+            role = 'employee';
+
+        } else {
+
+            // Existing registered users retain their roles.
+
+            const snap = await get(
+                ref(db, 'soc/users/' + user.uid)
+            );
+
+            if (token !== epoch) return;
+
+            role = snap.val()?.role || '';
+
+        }
+
+
+        if (!['employee', 'manager'].includes(role)) {
+
+            await signOut(auth);
+
+            msg('This account has no authorized role.');
+
+            return;
+
+        }
+
 
         if (token !== epoch) return;
 
-        role = snap.val()?.role || '';
 
-        if (!['employee', 'manager'].includes(role)) {
-            msg(
-                'Account not authorized. ' +
-                'Ask your administrator to assign a role.'
+        // MANAGER VIEW
+
+        if (role === 'manager') {
+
+            $('identity').textContent =
+                'Manager Mode — ' + user.email;
+
+            $('identity').classList.add(
+                'manager-label'
             );
 
-            await signOut(auth);
-            return;
+            $('managerLogin').hidden = true;
+            $('logout').hidden = false;
+            $('export').hidden = false;
+            $('login').hidden = true;
+
+        } else {
+
+            // STANDARD EMPLOYEE VIEW
+
+            $('identity').textContent =
+                'Employee Access';
+
+            $('managerLogin').hidden = false;
+            $('logout').hidden = true;
+            $('export').hidden = true;
+
         }
 
-        $('identity').textContent =
-            user.email + ' · ' + role;
+        if (!user.isAnonymous && !$('name').value) {
 
-        $('name').value =
-            user.email.split('@')[0];
+            $('name').value =
+                user.email?.split('@')[0] || '';
 
-        $('export').hidden = role !== 'manager';
-
-        $('app').hidden = false;
+        }
 
         msg('');
 
-        render();
+
+        // LIVE FIREBASE CONNECTION
 
         unsubs.push(
+
             onValue(
                 ref(db, '.info/connected'),
-                s => {
-                    connected = s.val() === true;
+                snap => {
+
+                    if (token !== epoch) return;
+
+                    connected = snap.val() === true;
+
                     updateControls();
+
                 }
             )
+
         );
+
+
+        // LIVE SUPPLY REQUESTS
 
         unsubs.push(
+
             onValue(
                 ref(db, base),
-                s => {
+
+                snap => {
+
+                    if (token !== epoch) return;
+
                     records = Object.entries(
-                        s.val() || {}
+                        snap.val() || {}
                     ).map(
-                        ([id, r]) => ({ ...r, id })
+                        ([id, record]) => ({
+                            ...record,
+                            id
+                        })
                     ).sort(
-                        (a, b) => b.createdAt - a.createdAt
+                        (a, b) =>
+                            b.createdAt - a.createdAt
                     );
 
+                    loaded = true;
+
                     render();
+                    updateControls();
+                    duplicateWarning();
+
                 },
-                e => msg(
-                    'Database read failed: ' + e.message
-                )
+
+                error => {
+
+                    if (token !== epoch) return;
+
+                    loaded = false;
+                    records = [];
+
+                    updateControls();
+                    render();
+
+                    msg(
+                        'Database read failed: ' +
+                        error.message
+                    );
+
+                }
             )
+
         );
 
-    } catch (e) {
-        if (token === epoch) {
-            msg(e.message);
-            await signOut(auth);
-        }
+    } catch (error) {
+
+        if (token !== epoch) return;
+
+        role = '';
+        updateControls();
+
+        msg('Access failed: ' + error.message);
+
     }
+
 });
+
+
+// ============================================================
+// SUPPLY DROPDOWN
+// ============================================================
+
+function selectedItem() {
+
+    const selection = $('itemSelect').value;
+
+    if (selection === '__other__') {
+
+        return $('otherItem').value.trim();
+
+    }
+
+    return selection.trim();
+
+}
+
+
+$('itemSelect').onchange = () => {
+
+    const other =
+        $('itemSelect').value === '__other__';
+
+    $('otherField').hidden = !other;
+    $('otherItem').required = other;
+
+    if (other) {
+
+        $('otherItem').focus();
+
+    } else {
+
+        $('otherItem').value = '';
+
+    }
+
+    duplicateWarning();
+
+};
+
+
+$('otherItem').oninput = duplicateWarning;
 
 
 // ============================================================
 // DUPLICATE REQUEST WARNING
 // ============================================================
 
-$('item').oninput = () => {
+function duplicateWarning() {
 
-    const duplicate = records.some(
+    const item = selectedItem();
+
+    const duplicate = item && records.some(
+
         r =>
             !r.arrived &&
-            norm(r.item) === norm($('item').value)
+            norm(r.item) === norm(item)
+
     );
 
     $('duplicate').textContent = duplicate
+
         ? 'An active request for this item already exists.'
+
         : '';
-};
+
+}
 
 
 // ============================================================
@@ -241,19 +542,45 @@ $('requestForm').onsubmit = async e => {
 
     e.preventDefault();
 
-    if (!connected || !role) return;
+    if (
+        !connected ||
+        !loaded ||
+        !role ||
+        submitting ||
+        signingIn ||
+        !auth.currentUser
+    ) return;
 
-    const item = $('item').value.trim();
+    const item = selectedItem();
+
     const name = $('name').value.trim();
+
     const reason = $('reason').value.trim();
 
+    const quantity = Number($('qty').value);
+
     if (!item || !name || !reason) {
+
         return msg('Please complete all fields.');
+
+    }
+
+    if (
+        !Number.isInteger(quantity) ||
+        quantity < 1 ||
+        quantity > 100000
+    ) {
+
+        return msg('Enter a valid quantity.');
+
     }
 
     const duplicate = records.some(
-        r => !r.arrived &&
-        norm(r.item) === norm(item)
+
+        r =>
+            !r.arrived &&
+            norm(r.item) === norm(item)
+
     );
 
     if (
@@ -262,45 +589,64 @@ $('requestForm').onsubmit = async e => {
             'This item already has an active request. ' +
             'Submit another?'
         )
-    ) {
-        return;
-    }
+    ) return;
 
-    $('submit').disabled = true;
+    submitting = true;
+
+    updateControls();
+
+    const uid = auth.currentUser.uid;
 
     try {
-        const r = push(ref(db, base));
 
-        await set(r, {
+        const record = push(ref(db, base));
+
+        await set(record, {
+
             requestedBy: name,
             item: item,
-            quantity: Number($('qty').value),
+            quantity: quantity,
             reason: reason,
 
             requested: today(),
             ordered: '',
             arrived: '',
 
-            createdBy: auth.currentUser.uid,
+            createdBy: uid,
             createdAt: serverTimestamp(),
 
-            updatedBy: auth.currentUser.uid,
+            updatedBy: uid,
             updatedAt: serverTimestamp()
+
         });
 
-        $('item').value = '';
+
+        // Clear form after successful save.
+        // Keep the employee name populated.
+
+        $('itemSelect').value = '';
+        $('otherItem').value = '';
+        $('otherField').hidden = true;
+        $('otherItem').required = false;
+
         $('reason').value = '';
         $('qty').value = '1';
         $('duplicate').textContent = '';
 
-        msg('Request saved.');
+        msg('Supply request saved successfully.');
 
-    } catch (e) {
-        msg('Save failed: ' + e.message);
+    } catch (error) {
+
+        msg('Save failed: ' + error.message);
 
     } finally {
+
+        submitting = false;
+
         updateControls();
+
     }
+
 };
 
 
@@ -308,15 +654,16 @@ $('requestForm').onsubmit = async e => {
 // TABLE HELPERS
 // ============================================================
 
-function cell(tr, v) {
+function cell(tr, value) {
 
     const td = document.createElement('td');
 
-    td.textContent = v ?? '';
+    td.textContent = value ?? '';
 
     tr.append(td);
 
     return td;
+
 }
 
 
@@ -326,16 +673,18 @@ function headers(names) {
 
     const tr = document.createElement('tr');
 
-    for (const n of names) {
+    for (const name of names) {
 
         const th = document.createElement('th');
 
-        th.textContent = n;
+        th.textContent = name;
 
         tr.append(th);
+
     }
 
     $('head').append(tr);
+
 }
 
 
@@ -345,24 +694,28 @@ function headers(names) {
 
 function matching() {
 
-    const q = norm($('search').value);
+    const query = norm($('search').value);
 
     return records.filter(r =>
 
         (
+
             tab === 'all' ||
+
             tab === 'history' ||
+
             (
                 tab === 'archive'
                     ? r.arrived
                     : !r.arrived
             )
+
         )
 
         &&
 
         norm([
-            r.id,
+
             r.item,
             r.requestedBy,
             r.reason,
@@ -370,8 +723,11 @@ function matching() {
             r.ordered,
             r.arrived,
             status(r)
-        ].join(' ')).includes(q)
+
+        ].join(' ')).includes(query)
+
     );
+
 }
 
 
@@ -385,56 +741,72 @@ function history() {
 
     for (const r of matching()) {
 
-        const k = norm(r.item);
+        const key = norm(r.item);
 
-        const v = map.get(k) || {
+        const value = map.get(key) || {
+
             item: r.item,
             ordered: '',
             arrived: '',
             quantity: 0
+
         };
 
-        if (r.ordered > v.ordered) {
-            v.ordered = r.ordered;
+        if (r.ordered > value.ordered) {
+
+            value.ordered = r.ordered;
+
         }
 
-        if (r.arrived > v.arrived) {
-            v.arrived = r.arrived;
+        if (r.arrived > value.arrived) {
+
+            value.arrived = r.arrived;
+
         }
 
         if (r.arrived) {
-            v.quantity += r.quantity;
+
+            value.quantity += r.quantity;
+
         }
 
-        map.set(k, v);
+        map.set(key, value);
+
     }
 
     return [...map.values()].sort(
-        (a, b) => a.item.localeCompare(b.item)
+
+        (a, b) =>
+            a.item.localeCompare(b.item)
+
     );
+
 }
 
 
 // ============================================================
-// RENDER DASHBOARD
+// DASHBOARD RENDERING
 // ============================================================
 
 function render() {
 
-    $('pending').textContent =
-        records.filter(
-            r => !r.ordered && !r.arrived
-        ).length;
+    $('pending').textContent = records.filter(
 
-    $('ordered').textContent =
-        records.filter(
-            r => r.ordered && !r.arrived
-        ).length;
+        r => !r.ordered && !r.arrived
 
-    $('received').textContent =
-        records.filter(
-            r => r.arrived
-        ).length;
+    ).length;
+
+    $('ordered').textContent = records.filter(
+
+        r => r.ordered && !r.arrived
+
+    ).length;
+
+    $('received').textContent = records.filter(
+
+        r => r.arrived
+
+    ).length;
 
     $('rows').replaceChildren();
 
@@ -444,17 +816,21 @@ function render() {
     if (tab === 'history') {
 
         headers([
+
             'Item',
             'Last ordered',
             'Last received',
             'Total received'
+
         ]);
 
         for (const r of history()) {
 
-            const tr = document.createElement('tr');
+            const tr =
+                document.createElement('tr');
 
             [
+
                 r.item,
                 r.ordered || '—',
                 r.arrived || '—',
@@ -463,16 +839,37 @@ function render() {
             ].forEach(v => cell(tr, v));
 
             $('rows').append(tr);
+
+        }
+
+        if (!$('rows').children.length) {
+
+            const tr =
+                document.createElement('tr');
+
+            const td = cell(
+                tr,
+                loaded
+                    ? 'No supply history found.'
+                    : 'Loading requests...'
+            );
+
+            td.colSpan = 4;
+
+            $('rows').append(tr);
+
         }
 
         return;
+
     }
 
 
-    // REQUEST TABLE HEADERS
-    // Request ID intentionally removed.
+    // REQUEST TABLE
+    // Internal Request IDs are not displayed.
 
     headers([
+
         'Date requested',
         'Requested by',
         'Item description',
@@ -482,17 +879,20 @@ function render() {
         'Date arrived',
         'Status',
 
-        ...(role === 'manager' ? ['Action'] : [])
+        ...(role === 'manager'
+            ? ['Action']
+            : [])
+
     ]);
 
 
-    // REQUEST TABLE ROWS
-
     for (const r of matching()) {
 
-        const tr = document.createElement('tr');
+        const tr =
+            document.createElement('tr');
 
         [
+
             r.requested,
             r.requestedBy,
             r.item,
@@ -507,44 +907,60 @@ function render() {
             status(r).toLowerCase();
 
 
-        // MANAGER CONTROLS
+        // MANAGER-ONLY CONTROLS
 
         if (role === 'manager') {
 
             const td = cell(tr, '');
 
-            const b = document.createElement('button');
+            const button =
+                document.createElement('button');
 
-            b.textContent = r.arrived
+            button.textContent = r.arrived
+
                 ? 'Reopen'
+
                 : r.ordered
+
                     ? 'Receive'
+
                     : 'Order';
 
-            b.onclick = () => startEdit(r);
+            button.onclick = () => startEdit(r);
 
-            td.append(b);
+            td.append(button);
+
         }
 
         $('rows').append(tr);
+
     }
 
 
-    // EMPTY TABLE MESSAGE
+    // EMPTY TABLE
 
     if (!$('rows').children.length) {
 
-        const tr = document.createElement('tr');
+        const tr =
+            document.createElement('tr');
 
         const td = cell(
+
             tr,
-            'No matching requests.'
+
+            loaded
+
+                ? 'No matching requests.'
+
+                : 'Loading requests...'
+
         );
 
         td.colSpan =
             role === 'manager' ? 9 : 8;
 
         $('rows').append(tr);
+
     }
 
 }
@@ -561,31 +977,47 @@ $('tabs').onclick = e => {
     tab = e.target.dataset.tab;
 
     for (
-        const b of $('tabs').querySelectorAll('button')
+        const button of
+        $('tabs').querySelectorAll('button')
     ) {
-        b.setAttribute(
+
+        button.setAttribute(
+
             'aria-pressed',
-            String(b.dataset.tab === tab)
+
+            String(
+                button.dataset.tab === tab
+            )
+
         );
+
     }
 
     render();
+
 };
+
 
 $('search').oninput = render;
 
 
 // ============================================================
-// ORDERING AND RECEIVING
+// MANAGER ORDERING AND RECEIVING
 // ============================================================
 
 function startEdit(r) {
 
-    if (!connected) {
+    if (role !== 'manager') return;
+
+    if (!connected || !loaded) {
+
         return msg(
             'Offline. Try again when connected.'
         );
+
     }
+
+    if (savingEdit) return;
 
     edit = { ...r };
 
@@ -597,16 +1029,20 @@ function startEdit(r) {
         if (
             confirm('Reopen this received request?')
         ) {
+
             saveEdit('');
+
         }
 
         return;
+
     }
 
 
     // ORDER OR RECEIVE DATE
 
     $('editTitle').textContent =
+
         (r.ordered ? 'Receive: ' : 'Order: ') +
         r.item;
 
@@ -618,11 +1054,16 @@ function startEdit(r) {
     $('actionDate').max = today();
 
     $('edit').showModal();
+
 }
 
 
 $('cancel').onclick = () => {
+
     $('edit').close();
+
+    edit = null;
+
 };
 
 
@@ -633,6 +1074,7 @@ $('editForm').onsubmit = e => {
     saveEdit($('actionDate').value);
 
     $('edit').close();
+
 };
 
 
@@ -647,8 +1089,15 @@ async function saveEdit(date) {
     if (
         !old ||
         !connected ||
-        role !== 'manager'
+        !loaded ||
+        role !== 'manager' ||
+        !auth.currentUser ||
+        savingEdit
     ) return;
+
+    savingEdit = true;
+
+    const uid = auth.currentUser.uid;
 
     try {
 
@@ -656,18 +1105,20 @@ async function saveEdit(date) {
 
             ref(db, base + '/' + old.id),
 
-            r => {
+            record => {
 
                 if (
-                    !r ||
-                    r.ordered !== old.ordered ||
-                    r.arrived !== old.arrived
+                    !record ||
+                    record.ordered !== old.ordered ||
+                    record.arrived !== old.arrived
                 ) return;
 
                 return {
-                    ...r,
+
+                    ...record,
 
                     ...(
+
                         old.arrived
 
                             ? { arrived: '' }
@@ -677,55 +1128,74 @@ async function saveEdit(date) {
                                 ? { arrived: date }
 
                                 : { ordered: date }
+
                     ),
 
-                    updatedBy: auth.currentUser.uid,
-
+                    updatedBy: uid,
                     updatedAt: serverTimestamp()
+
                 };
 
             },
 
             { applyLocally: false }
+
         );
 
         msg(
+
             result.committed
+
                 ? 'Request updated.'
-                : 'Request changed elsewhere; ' +
-                  'please refresh your selection.'
+
+                : 'Request changed elsewhere. ' +
+                  'Please select it again.'
+
         );
 
-    } catch (e) {
+    } catch (error) {
 
-        msg('Update failed: ' + e.message);
+        msg('Update failed: ' + error.message);
+
+    } finally {
+
+        savingEdit = false;
+
+        edit = null;
+
     }
+
 }
 
 
 // ============================================================
-// CSV EXPORT
-// Request ID intentionally removed.
+// MANAGER CSV EXPORT
 // ============================================================
 
 $('export').onclick = () => {
+
+    if (role !== 'manager') return;
 
     const rows = tab === 'history'
 
         ? [
 
             [
+
                 'Item',
                 'Last ordered',
                 'Last received',
                 'Total received'
+
             ],
 
             ...history().map(r => [
+
                 r.item,
                 r.ordered,
                 r.arrived,
                 r.quantity
+
             ])
 
         ]
@@ -733,6 +1203,7 @@ $('export').onclick = () => {
         : [
 
             [
+
                 'Date requested',
                 'Requested by',
                 'Item',
@@ -741,9 +1212,11 @@ $('export').onclick = () => {
                 'Date ordered',
                 'Date arrived',
                 'Status'
+
             ],
 
             ...matching().map(r => [
+
                 r.requested,
                 r.requestedBy,
                 r.item,
@@ -752,22 +1225,25 @@ $('export').onclick = () => {
                 r.ordered,
                 r.arrived,
                 status(r)
+
             ])
 
         ];
 
     const csv = rows.map(
 
-        row => row.map(v => {
+        row => row.map(value => {
 
-            let s = String(v ?? '');
+            let text = String(value ?? '');
 
-            if (/^[\s]*[=+\-@]/.test(s)) {
-                s = "'" + s;
+            if (/^[\s]*[=+\-@]/.test(text)) {
+
+                text = "'" + text;
+
             }
 
             return '"' +
-                s.replaceAll('"', '""') +
+                text.replaceAll('"', '""') +
                 '"';
 
         }).join(',')
@@ -777,27 +1253,35 @@ $('export').onclick = () => {
     const url = URL.createObjectURL(
 
         new Blob(
+
             ['\ufeff', csv],
+
             { type: 'text/csv' }
+
         )
+
     );
 
-    const a = document.createElement('a');
+    const link = document.createElement('a');
 
-    a.href = url;
+    link.href = url;
 
-    a.download =
+    link.download =
         'SOC-supplies-' + today() + '.csv';
 
-    a.click();
+    link.click();
 
     setTimeout(
+
         () => URL.revokeObjectURL(url),
+
         1000
+
     );
+
 };
 
 
 // ============================================================
-// END OF SOC SUPPLY REQUESTS V1.0.3
+// END OF SOC SUPPLY REQUESTS V1.0.4
 // ============================================================
