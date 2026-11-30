@@ -1,10 +1,9 @@
 
 // ============================================================
-// SOC SUPPLY REQUESTS V1.0.7
-// No anonymous authentication
-// Employee submissions without accounts
-// Dedicated manager login
-// Manager-only deletion
+// SOC SUPPLY REQUESTS V1.0.8
+// Employee access without authentication
+// Manager login
+// Smart supply warnings - pending and recently received
 // ============================================================
 
 import {
@@ -24,9 +23,7 @@ import {
     ref,
     onValue,
     push,
-    set,
-    remove,
-    runTransaction,
+    update,
     serverTimestamp,
     get
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
@@ -51,6 +48,7 @@ const auth = getAuth(app);
 const db = getDatabase(app);
 
 const base = 'soc/supply_requests';
+const statusBase = 'soc/supply_status';
 
 
 // ============================================================
@@ -87,6 +85,7 @@ let submitting = false;
 let signingIn = false;
 let savingEdit = false;
 let deleting = false;
+let syncing = false;
 let edit = null;
 let epoch = 0;
 let stopRequests = null;
@@ -104,10 +103,17 @@ function isManager() {
            !!auth.currentUser;
 }
 
+function statusRecord(r) {
+    return {
+        item: r.item,
+        ordered: r.ordered || '',
+        arrived: r.arrived || ''
+    };
+}
+
 
 // ============================================================
 // CONNECTION STATUS
-// This listener is initialized only once.
 // ============================================================
 
 function updateControls() {
@@ -119,15 +125,17 @@ function updateControls() {
         signingIn;
 
     $('managerLogin').disabled =
-        signingIn || !authReady;
+        signingIn || !authReady || submitting;
 
-    $('signInButton').disabled = signingIn;
+    $('signInButton').disabled =
+        signingIn || submitting;
 
     $('logout').disabled =
         signingIn ||
         submitting ||
         savingEdit ||
-        deleting;
+        deleting ||
+        syncing;
 
     $('connection').textContent =
 
@@ -157,7 +165,7 @@ onValue(
 
 
 // ============================================================
-// EMPLOYEE AND MANAGER DISPLAY
+// EMPLOYEE AND MANAGER VIEW
 // ============================================================
 
 function updateView() {
@@ -165,16 +173,12 @@ function updateView() {
     const manager = isManager();
 
     $('app').hidden = false;
-
     $('managerLogin').hidden = manager;
     $('logout').hidden = !manager;
     $('export').hidden = !manager;
 
     $('identity').textContent = manager
-
-        ? 'Manager Mode — ' +
-          auth.currentUser.email
-
+        ? 'Manager Mode — ' + auth.currentUser.email
         : 'Employee Access';
 
     $('identity').classList.toggle(
@@ -182,7 +186,8 @@ function updateView() {
         manager
     );
 
-    const stats = document.querySelector('.stats');
+    const stats =
+        document.querySelector('.stats');
 
     if (stats) {
         stats.hidden = !manager;
@@ -201,13 +206,12 @@ function updateView() {
 
     updateControls();
     render();
-    duplicateWarning();
 
 }
 
 
 // ============================================================
-// MANAGER LOGIN PANEL
+// MANAGER LOGIN
 // ============================================================
 
 $('managerLogin').onclick = () => {
@@ -215,9 +219,7 @@ $('managerLogin').onclick = () => {
     $('login').hidden = !$('login').hidden;
 
     if (!$('login').hidden) {
-
         $('email').focus();
-
     }
 
 };
@@ -229,16 +231,15 @@ $('closeLogin').onclick = () => {
 
 };
 
-
-// ============================================================
-// MANAGER LOGIN
-// ============================================================
-
 $('loginForm').onsubmit = async e => {
 
     e.preventDefault();
 
-    if (signingIn || !authReady) return;
+    if (
+        signingIn ||
+        submitting ||
+        !authReady
+    ) return;
 
     signingIn = true;
 
@@ -280,19 +281,12 @@ $('reset').onclick = async () => {
     const email = $('email').value.trim();
 
     if (!email) {
-
-        return msg(
-            'Enter your manager email first.'
-        );
-
+        return msg('Enter your manager email first.');
     }
 
     try {
 
-        await sendPasswordResetEmail(
-            auth,
-            email
-        );
+        await sendPasswordResetEmail(auth, email);
 
         msg(
             'If eligible, a password reset email ' +
@@ -301,10 +295,7 @@ $('reset').onclick = async () => {
 
     } catch (error) {
 
-        msg(
-            'Password reset failed: ' +
-            error.message
-        );
+        msg('Password reset failed: ' + error.message);
 
     }
 
@@ -313,8 +304,6 @@ $('reset').onclick = async () => {
 
 // ============================================================
 // MANAGER LOGOUT
-// Returns directly to employee mode.
-// No anonymous authentication.
 // ============================================================
 
 $('logout').onclick = async () => {
@@ -323,7 +312,8 @@ $('logout').onclick = async () => {
         signingIn ||
         submitting ||
         savingEdit ||
-        deleting
+        deleting ||
+        syncing
     ) return;
 
     try {
@@ -346,6 +336,7 @@ $('logout').onclick = async () => {
 
 // ============================================================
 // AUTHENTICATION STATE
+// No anonymous authentication
 // ============================================================
 
 onAuthStateChanged(auth, async user => {
@@ -355,11 +346,8 @@ onAuthStateChanged(auth, async user => {
     authReady = false;
 
     if (stopRequests) {
-
         stopRequests();
-
         stopRequests = null;
-
     }
 
     role = 'employee';
@@ -368,16 +356,12 @@ onAuthStateChanged(auth, async user => {
     edit = null;
 
     if ($('edit').open) {
-
         $('edit').close();
-
     }
 
     updateView();
 
-
-    // EMPLOYEE MODE
-    // No Firebase account is created.
+    // Employee access requires no account.
 
     if (!user) {
 
@@ -389,41 +373,24 @@ onAuthStateChanged(auth, async user => {
 
     }
 
-
-    // Clear an old anonymous session if one exists.
-    // Do not create a replacement session.
+    // Clear any obsolete anonymous session.
 
     if (user.isAnonymous) {
 
         try {
-
             await signOut(auth);
-
         } catch (error) {
-
-            msg(
-                'Unable to clear old session: ' +
-                error.message
-            );
-
+            msg('Session error: ' + error.message);
         }
 
         return;
 
     }
 
-
-    // CHECK EXISTING MANAGER ACCOUNT
-
     try {
 
         const snapshot = await get(
-
-            ref(
-                db,
-                'soc/users/' + user.uid
-            )
-
+            ref(db, 'soc/users/' + user.uid)
         );
 
         if (token !== epoch) return;
@@ -435,10 +402,7 @@ onAuthStateChanged(auth, async user => {
 
             await signOut(auth);
 
-            msg(
-                'This account does not have ' +
-                'manager permissions.'
-            );
+            msg('Manager permissions are required.');
 
             return;
 
@@ -458,8 +422,7 @@ onAuthStateChanged(auth, async user => {
 
         msg('Manager login successful.');
 
-
-        // MANAGER LIVE DATABASE LISTENER
+        let firstLoad = true;
 
         stopRequests = onValue(
 
@@ -470,28 +433,31 @@ onAuthStateChanged(auth, async user => {
                 if (token !== epoch) return;
 
                 records = Object.entries(
-
                     snapshot.val() || {}
-
                 ).map(
-
                     ([id, record]) => ({
                         ...record,
                         id
                     })
-
                 ).sort(
-
                     (a, b) =>
                         b.createdAt - a.createdAt
-
                 );
 
                 loaded = true;
 
                 render();
                 updateControls();
-                duplicateWarning();
+
+                // Populate warning index for older requests.
+
+                if (firstLoad) {
+
+                    firstLoad = false;
+
+                    syncSupplyStatus();
+
+                }
 
             },
 
@@ -518,24 +484,95 @@ onAuthStateChanged(auth, async user => {
 
         if (token !== epoch) return;
 
-        role = 'employee';
-
-        updateView();
-
         try {
             await signOut(auth);
         } catch (logoutError) {
             console.error(logoutError);
         }
 
-        msg(
-            'Manager access failed: ' +
-            error.message
-        );
+        msg('Manager access failed: ' + error.message);
 
     }
 
 });
+
+
+// ============================================================
+// SYNCHRONIZE EXISTING REQUESTS
+// Creates warning entries for older supply records.
+// Does not modify existing private request data.
+// ============================================================
+
+async function syncSupplyStatus() {
+
+    if (
+        !isManager() ||
+        !loaded ||
+        syncing
+    ) return;
+
+    syncing = true;
+
+    updateControls();
+
+    try {
+
+        const snapshot = await get(
+            ref(db, statusBase)
+        );
+
+        const existing = snapshot.val() || {};
+
+        const changes = {};
+
+        for (const record of records) {
+
+            const wanted = statusRecord(record);
+
+            const current = existing[record.id];
+
+            if (
+                !current ||
+                current.item !== wanted.item ||
+                current.ordered !== wanted.ordered ||
+                current.arrived !== wanted.arrived
+            ) {
+
+                changes[
+                    statusBase + '/' + record.id
+                ] = wanted;
+
+            }
+
+        }
+
+        if (Object.keys(changes).length) {
+
+            await update(ref(db), changes);
+
+            msg(
+                'Existing supply warning history synchronized.'
+            );
+
+        }
+
+    } catch (error) {
+
+        msg(
+            'Warning index sync failed. ' +
+            'Sign out and sign back in to retry. ' +
+            error.message
+        );
+
+    } finally {
+
+        syncing = false;
+
+        updateControls();
+
+    }
+
+}
 
 
 // ============================================================
@@ -565,6 +602,8 @@ $('itemSelect').onchange = () => {
 
     $('otherItem').required = other;
 
+    $('duplicate').textContent = '';
+
     if (other) {
 
         $('otherItem').focus();
@@ -575,45 +614,134 @@ $('itemSelect').onchange = () => {
 
     }
 
-    duplicateWarning();
+};
+
+$('otherItem').oninput = () => {
+
+    $('duplicate').textContent = '';
 
 };
 
-$('otherItem').oninput = duplicateWarning;
-
 
 // ============================================================
-// DUPLICATE WARNING
-// Available to managers with access to request history.
+// SMART SUPPLY WARNINGS
+// Checks only limited public status information.
 // ============================================================
 
-function duplicateWarning() {
+function daysSince(date) {
 
-    const item = selectedItem();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) {
+        return Infinity;
+    }
 
-    const duplicate =
-        isManager() &&
-        item &&
-        records.some(
+    const current =
+        Date.parse(today() + 'T00:00:00Z');
 
-            r =>
-                !r.arrived &&
-                norm(r.item) === norm(item)
+    const previous =
+        Date.parse(date + 'T00:00:00Z');
+
+    return Math.floor(
+        (current - previous) / 86400000
+    );
+
+}
+
+async function checkSupplyWarning(item) {
+
+    const snapshot = await get(
+        ref(db, statusBase)
+    );
+
+    const entries = Object.values(
+        snapshot.val() || {}
+    ).filter(
+        r => norm(r.item) === norm(item)
+    );
+
+    const pending = entries.some(
+        r => !r.ordered && !r.arrived
+    );
+
+    const awaiting = entries.some(
+        r => r.ordered && !r.arrived
+    );
+
+    const recent = entries
+        .filter(r => {
+
+            const days = daysSince(r.arrived);
+
+            return days >= 0 && days <= 14;
+
+        })
+        .sort(
+            (a, b) =>
+                b.arrived.localeCompare(a.arrived)
+        );
+
+    const warnings = [];
+
+    if (pending) {
+
+        warnings.push(
+            'This item already has a pending request.'
+        );
+
+    }
+
+    if (awaiting) {
+
+        warnings.push(
+            'This item has already been ordered ' +
+            'and is awaiting delivery.'
+        );
+
+    }
+
+    if (recent.length) {
+
+        const days = daysSince(recent[0].arrived);
+
+        warnings.push(
+
+            days === 0
+
+                ? 'This item was received today.'
+
+                : 'This item was received ' +
+                  days +
+                  (days === 1 ? ' day ago.' : ' days ago.')
 
         );
 
-    $('duplicate').textContent = duplicate
+    }
 
-        ? 'An active request for this item already exists.'
+    // No pending or recent requests.
+    // Submit without an extra confirmation.
 
-        : '';
+    if (!warnings.length) {
+        return true;
+    }
+
+    return confirm(
+
+        'CONFIRM SUPPLY REQUEST\n\n' +
+
+        item + '\n\n' +
+
+        warnings.join('\n\n') +
+
+        '\n\nAre you sure additional supplies are needed?\n\n' +
+
+        'Click OK to submit anyway, or Cancel to return.'
+
+    );
 
 }
 
 
 // ============================================================
 // SUBMIT SUPPLY REQUEST
-// Employees do not require authentication.
 // ============================================================
 
 $('requestForm').onsubmit = async e => {
@@ -628,11 +756,8 @@ $('requestForm').onsubmit = async e => {
     ) return;
 
     const item = selectedItem();
-
     const name = $('name').value.trim();
-
     const reason = $('reason').value.trim();
-
     const quantity = Number($('qty').value);
 
     if (!item || !name || !reason) {
@@ -663,36 +788,48 @@ $('requestForm').onsubmit = async e => {
 
     }
 
-    const duplicate =
-        isManager() &&
-        records.some(
-
-            r =>
-                !r.arrived &&
-                norm(r.item) === norm(item)
-
-        );
-
-    if (
-        duplicate &&
-        !confirm(
-            'This item already has an active request. ' +
-            'Submit another?'
-        )
-    ) return;
-
     submitting = true;
 
     updateControls();
 
-    const uid =
-        auth.currentUser?.uid || 'guest';
+    const startEpoch = epoch;
 
     try {
 
-        const record = push(ref(db, base));
+        msg('');
 
-        await set(record, {
+        // Check pending and received items.
+
+        const confirmed =
+            await checkSupplyWarning(item);
+
+        if (!confirmed) {
+
+            msg('Request canceled.');
+
+            return;
+
+        }
+
+        if (
+            epoch !== startEpoch ||
+            !connected ||
+            !authReady
+        ) {
+
+            return msg(
+                'Connection changed. Please submit again.'
+            );
+
+        }
+
+        const uid =
+            auth.currentUser?.uid || 'guest';
+
+        const id =
+            push(ref(db, base)).key;
+
+        const record = {
 
             requestedBy: name,
             item: item,
@@ -709,10 +846,20 @@ $('requestForm').onsubmit = async e => {
             updatedBy: uid,
             updatedAt: serverTimestamp()
 
+        };
+
+        // Save the request and warning index together.
+
+        await update(ref(db), {
+
+            [base + '/' + id]: record,
+
+            [statusBase + '/' + id]:
+                statusRecord(record)
+
         });
 
         $('itemSelect').value = '';
-
         $('otherItem').value = '';
         $('otherField').hidden = true;
         $('otherItem').required = false;
@@ -721,14 +868,15 @@ $('requestForm').onsubmit = async e => {
         $('qty').value = '1';
         $('duplicate').textContent = '';
 
-        msg(
-            'Supply request saved successfully: ' +
-            item
-        );
+        msg('Supply request saved successfully: ' + item);
 
     } catch (error) {
 
-        msg('Save failed: ' + error.message);
+        msg(
+            'Unable to check or save the request. ' +
+            'Please try again. ' +
+            error.message
+        );
 
     } finally {
 
@@ -865,10 +1013,7 @@ function history() {
     }
 
     return [...map.values()].sort(
-
-        (a, b) =>
-            a.item.localeCompare(b.item)
-
+        (a, b) => a.item.localeCompare(b.item)
     );
 
 }
@@ -910,7 +1055,7 @@ function render() {
         ).length;
 
 
-    // SUPPLY HISTORY
+    // SUPPLY HISTORY TAB
 
     if (tab === 'history') {
 
@@ -925,8 +1070,7 @@ function render() {
 
         for (const r of history()) {
 
-            const tr =
-                document.createElement('tr');
+            const tr = document.createElement('tr');
 
             [
 
@@ -943,19 +1087,13 @@ function render() {
 
         if (!$('rows').children.length) {
 
-            const tr =
-                document.createElement('tr');
+            const tr = document.createElement('tr');
 
             const td = cell(
-
                 tr,
-
                 loaded
-
                     ? 'No supply history found.'
-
                     : 'Loading requests...'
-
             );
 
             td.colSpan = 4;
@@ -970,7 +1108,6 @@ function render() {
 
 
     // REQUEST TABLE
-    // Internal request IDs remain hidden.
 
     headers([
 
@@ -986,11 +1123,9 @@ function render() {
 
     ]);
 
-
     for (const r of matching()) {
 
-        const tr =
-            document.createElement('tr');
+        const tr = document.createElement('tr');
 
         [
 
@@ -1008,7 +1143,7 @@ function render() {
             status(r).toLowerCase();
 
 
-        // ORDER / RECEIVE / REOPEN BUTTON
+        // ORDER / RECEIVE / REOPEN
 
         const actions = cell(tr, '');
 
@@ -1018,13 +1153,9 @@ function render() {
             document.createElement('button');
 
         actionButton.textContent = r.arrived
-
             ? 'Reopen'
-
             : r.ordered
-
                 ? 'Receive'
-
                 : 'Order';
 
         actionButton.onclick = () =>
@@ -1033,7 +1164,7 @@ function render() {
         actions.append(actionButton);
 
 
-        // MANAGER DELETE BUTTON
+        // DELETE REQUEST
 
         const deleteButton =
             document.createElement('button');
@@ -1054,24 +1185,15 @@ function render() {
 
     }
 
-
-    // EMPTY TABLE
-
     if (!$('rows').children.length) {
 
-        const tr =
-            document.createElement('tr');
+        const tr = document.createElement('tr');
 
         const td = cell(
-
             tr,
-
             loaded
-
                 ? 'No matching requests.'
-
                 : 'Loading requests...'
-
         );
 
         td.colSpan = 9;
@@ -1101,13 +1223,8 @@ $('tabs').onclick = e => {
     ) {
 
         button.setAttribute(
-
             'aria-pressed',
-
-            String(
-                button.dataset.tab === tab
-            )
-
+            String(button.dataset.tab === tab)
         );
 
     }
@@ -1135,18 +1252,13 @@ function startEdit(r) {
 
     }
 
-    if (savingEdit || deleting) return;
+    if (savingEdit || deleting || syncing) return;
 
     edit = { ...r };
 
-
-    // REOPEN RECEIVED REQUEST
-
     if (r.arrived) {
 
-        if (
-            confirm('Reopen this received request?')
-        ) {
+        if (confirm('Reopen this received request?')) {
 
             saveEdit('');
 
@@ -1160,11 +1272,7 @@ function startEdit(r) {
 
     }
 
-
-    // ORDER OR RECEIVE DATE
-
     $('editTitle').textContent =
-
         (r.ordered ? 'Receive: ' : 'Order: ') +
         r.item;
 
@@ -1200,6 +1308,7 @@ $('editForm').onsubmit = e => {
 
 // ============================================================
 // SAVE MANAGER CHANGES
+// Keeps the warning index synchronized.
 // ============================================================
 
 async function saveEdit(date) {
@@ -1212,69 +1321,79 @@ async function saveEdit(date) {
         !loaded ||
         !isManager() ||
         savingEdit ||
-        deleting
+        deleting ||
+        syncing
     ) return;
 
     savingEdit = true;
 
     updateControls();
 
-    const uid = auth.currentUser.uid;
-
     try {
 
-        const result = await runTransaction(
-
-            ref(db, base + '/' + old.id),
-
-            record => {
-
-                if (
-                    !record ||
-                    record.ordered !== old.ordered ||
-                    record.arrived !== old.arrived
-                ) return;
-
-                return {
-
-                    ...record,
-
-                    ...(
-
-                        old.arrived
-
-                            ? { arrived: '' }
-
-                            : old.ordered
-
-                                ? { arrived: date }
-
-                                : { ordered: date }
-
-                    ),
-
-                    updatedBy: uid,
-
-                    updatedAt: serverTimestamp()
-
-                };
-
-            },
-
-            { applyLocally: false }
-
+        const snapshot = await get(
+            ref(db, base + '/' + old.id)
         );
 
-        msg(
+        const current = snapshot.val();
 
-            result.committed
+        if (
+            !current ||
+            current.ordered !== old.ordered ||
+            current.arrived !== old.arrived
+        ) {
 
-                ? 'Request updated successfully.'
+            return msg(
+                'Request changed elsewhere. ' +
+                'Please select it again.'
+            );
 
-                : 'Request changed elsewhere. ' +
-                  'Please select it again.'
+        }
 
-        );
+        if (!isManager() || !connected) {
+
+            return msg('Manager connection unavailable.');
+
+        }
+
+        const changed = {
+
+            ...current,
+
+            ...(
+                old.arrived
+
+                    ? { arrived: '' }
+
+                    : old.ordered
+
+                        ? { arrived: date }
+
+                        : { ordered: date }
+            )
+
+        };
+
+        const path = base + '/' + old.id;
+
+        await update(ref(db), {
+
+            [path + '/ordered']: changed.ordered,
+
+            [path + '/arrived']: changed.arrived,
+
+            [path + '/updatedBy']:
+                auth.currentUser.uid,
+
+            [path + '/updatedAt']:
+                serverTimestamp(),
+
+            [statusBase + '/' + old.id]:
+                statusRecord(changed)
+
+        });
+
+        msg('Request updated successfully.');
 
     } catch (error) {
 
@@ -1294,18 +1413,12 @@ async function saveEdit(date) {
 
 // ============================================================
 // MANAGER DELETE REQUEST
-// Permanently removes only the selected record.
+// Removes the matching warning entry as well.
 // ============================================================
 
 async function deleteRequest(record) {
 
-    if (!isManager()) {
-
-        return msg(
-            'Manager access is required.'
-        );
-
-    }
+    if (!isManager()) return;
 
     if (!connected || !loaded) {
 
@@ -1315,7 +1428,7 @@ async function deleteRequest(record) {
 
     }
 
-    if (deleting || savingEdit) return;
+    if (deleting || savingEdit || syncing) return;
 
     const confirmed = confirm(
 
@@ -1325,10 +1438,10 @@ async function deleteRequest(record) {
 
         'Quantity: ' + record.quantity + '\n' +
 
-        'Requested by: ' +
-        record.requestedBy + '\n\n' +
+        'Requested by: ' + record.requestedBy +
 
-        'This request will be removed from ' +
+        '\n\nThis request will be removed from ' +
+
         'all views, archives and supply history.\n\n' +
 
         'This action cannot be undone.'
@@ -1343,30 +1456,19 @@ async function deleteRequest(record) {
 
     try {
 
-        await remove(
+        await update(ref(db), {
 
-            ref(
-                db,
-                base + '/' + record.id
-            )
+            [base + '/' + record.id]: null,
 
-        );
+            [statusBase + '/' + record.id]: null
 
-        msg(
+        });
 
-            'Request deleted: ' +
-            record.item
-
-        );
+        msg('Request deleted: ' + record.item);
 
     } catch (error) {
 
-        msg(
-
-            'Delete failed: ' +
-            error.message
-
-        );
+        msg('Delete failed: ' + error.message);
 
     } finally {
 
@@ -1485,11 +1587,8 @@ $('export').onclick = () => {
     link.click();
 
     setTimeout(
-
         () => URL.revokeObjectURL(url),
-
         1000
-
     );
 
 };
@@ -1503,5 +1602,5 @@ updateView();
 
 
 // ============================================================
-// END OF SOC SUPPLY REQUESTS V1.0.7
+// END OF SOC SUPPLY REQUESTS V1.0.8
 // ============================================================
