@@ -1,12 +1,52 @@
 
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
     <title>SOC Supply Requests</title>
+
     <link rel="stylesheet" href="../style.css">
+
+    <style>
+        .manager-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+
+        .manager-label {
+            color: #15783b;
+            font-weight: bold;
+        }
+
+        #itemSelect {
+            width: 100%;
+            margin-top: 5px;
+            background: white;
+        }
+
+        #otherField {
+            margin-top: 12px;
+        }
+
+        #connection {
+            font-size: 13px;
+        }
+
+        #message {
+            white-space: pre-wrap;
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+    </style>
 </head>
 
 <body>
@@ -19,11 +59,36 @@
 
 <main>
 
+    <div class="manager-bar">
+
+        <div>
+            <span id="identity">Connecting...</span>
+            <br>
+            <span id="connection"></span>
+        </div>
+
+        <div>
+            <button id="managerLogin"
+                    class="secondary">
+                Manager Login
+            </button>
+
+            <button id="logout"
+                    class="secondary"
+                    hidden>
+                Manager Logout
+            </button>
+        </div>
+
+    </div>
+
     <p id="message" role="status"></p>
 
-    <section id="login" class="panel">
+    <!-- MANAGER LOGIN -->
 
-        <h2>Employee sign in</h2>
+    <section id="login" class="panel" hidden>
+
+        <h2>Manager Sign In</h2>
 
         <form id="loginForm">
 
@@ -33,42 +98,47 @@
                     Email
                     <input id="email"
                            type="email"
-                           required
-                           autocomplete="username">
+                           autocomplete="username"
+                           required>
                 </label>
 
                 <label>
                     Password
                     <input id="password"
                            type="password"
-                           required
-                           autocomplete="current-password">
+                           autocomplete="current-password"
+                           required>
                 </label>
 
             </div>
 
             <div class="bar">
-                <button>Sign in</button>
-                <button type="button"
-                        class="secondary"
-                        id="reset">
-                    Reset password
+
+                <button id="signInButton">
+                    Sign In
                 </button>
+
+                <button type="button"
+                        id="reset"
+                        class="secondary">
+                    Reset Password
+                </button>
+
+                <button type="button"
+                        id="closeLogin"
+                        class="secondary">
+                    Cancel
+                </button>
+
             </div>
 
         </form>
 
     </section>
 
-    <section id="app" hidden>
+    <!-- APPLICATION -->
 
-        <div class="bar">
-            <span id="identity"></span>
-            <span id="connection"></span>
-            <button id="logout" class="secondary">
-                Sign out
-            </button>
-        </div>
+    <section id="app">
 
         <div class="stats">
 
@@ -89,9 +159,11 @@
 
         </div>
 
+        <!-- SUPPLY REQUEST FORM -->
+
         <section class="panel">
 
-            <h2>New supply request</h2>
+            <h2>New Supply Request</h2>
 
             <form id="requestForm">
 
@@ -99,20 +171,65 @@
 
                     <label>
                         Requested by
+
                         <input id="name"
-                               required
-                               maxlength="100">
+                               placeholder="Enter your name"
+                               maxlength="100"
+                               required>
                     </label>
 
-                    <label>
-                        Item description
-                        <input id="item"
-                               required
-                               maxlength="160">
-                    </label>
+                    <div>
+
+                        <label for="itemSelect">
+                            Item description
+                        </label>
+
+                        <select id="itemSelect" required>
+
+                            <option value="">
+                                Select a supply...
+                            </option>
+
+                            <option>Lens Wipes</option>
+                            <option>Oxivir Cleaning Wipes</option>
+                            <option>Swiffer Dusters</option>
+                            <option>Keyboard Duster</option>
+                            <option>Forks</option>
+                            <option>Knives</option>
+                            <option>Spoons</option>
+                            <option>Paper Towels</option>
+                            <option>Tissues</option>
+                            <option>Batteries</option>
+                            <option>Paper</option>
+                            <option>Printer Ink</option>
+                            <option>Pens</option>
+                            <option>Hand Sanitizer</option>
+                            <option>Gloves</option>
+                            <option>Lysol/Alcohol Wipes</option>
+
+                            <option value="__other__">
+                                Other - Specify Item
+                            </option>
+
+                        </select>
+
+                        <div id="otherField" hidden>
+
+                            <label>
+                                Specify supply
+
+                                <input id="otherItem"
+                                       placeholder="Enter item description"
+                                       maxlength="160">
+                            </label>
+
+                        </div>
+
+                    </div>
 
                     <label>
                         Quantity
+
                         <input id="qty"
                                type="number"
                                min="1"
@@ -124,22 +241,25 @@
 
                     <label>
                         Reason for request
+
                         <input id="reason"
-                               required
-                               maxlength="500">
+                               maxlength="500"
+                               required>
                     </label>
 
                 </div>
 
                 <p id="duplicate" role="status"></p>
 
-                <button id="submit">
-                    Submit request
+                <button id="submit" disabled>
+                    Submit Request
                 </button>
 
             </form>
 
         </section>
+
+        <!-- REQUEST TABLE -->
 
         <section class="panel">
 
@@ -147,22 +267,22 @@
 
                 <button data-tab="active"
                         aria-pressed="true">
-                    Active requests
+                    Active Requests
                 </button>
 
                 <button data-tab="archive"
                         aria-pressed="false">
-                    Received archive
+                    Received Archive
                 </button>
 
                 <button data-tab="history"
                         aria-pressed="false">
-                    Supply history
+                    Supply History
                 </button>
 
                 <button data-tab="all"
                         aria-pressed="false">
-                    All requests
+                    All Requests
                 </button>
 
             </div>
@@ -196,6 +316,8 @@
 
 </main>
 
+<!-- ORDER AND RECEIVE DIALOG -->
+
 <dialog id="edit">
 
     <form id="editForm">
@@ -204,6 +326,7 @@
 
         <label>
             Date
+
             <input id="actionDate"
                    type="date"
                    required>
@@ -226,10 +349,10 @@
 </dialog>
 
 <footer>
-    SOC Supply Requests · V1.0.0
+    SOC Supply Requests · V1.0.4
 </footer>
 
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=104"></script>
 
 </body>
 </html>
