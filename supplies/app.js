@@ -631,20 +631,26 @@ for (const r of matching()) {
     $('rows').append(tr);
 
 }
-   // EMPTY TABLE MESSAGE
+       // EMPTY TABLE MESSAGE
 
-if (!$('rows').children.length) {
+    if (!$('rows').children.length) {
 
-    const tr = document.createElement('tr');
+        const tr = document.createElement('tr');
 
-    const td = cell(tr, 'No matching requests.');
+        const td = cell(tr, 'No matching requests.');
 
-    td.colSpan = role === 'manager' ? 9 : 8;
+        td.colSpan = role === 'manager' ? 9 : 8;
 
-    $('rows').append(tr);
+        $('rows').append(tr);
 
-}
+    }
 
+} // Closes the render() function
+
+
+// ============================================================
+// APPLICATION TABS
+// ============================================================
 // ============================================================
 // APPLICATION TABS
 // ============================================================
