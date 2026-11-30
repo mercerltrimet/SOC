@@ -279,15 +279,92 @@ onAuthStateChanged(auth, async user => {
     // No existing session:
     // Automatically create an anonymous employee session.
 
-    if (!user) {
+   
+if (!user) {
+
+    const cooldownKey = 'soc_guest_cooldown';
+    const cooldownTime = 15 * 60 * 1000;
+
+    let retryAfter = 0;
+
+    try {
+        retryAfter = Number(
+            localStorage.getItem(cooldownKey) || 0
+        );
+    } catch (error) {
+        console.warn(error);
+    }
+
+    $('identity').textContent = 'Employee Access';
+
+    if (Date.now() < retryAfter) {
+
+        $('connection').textContent =
+            'Temporarily disconnected';
+
+        msg(
+            'Firebase has temporarily limited new ' +
+            'employee connections. Please try again later. ' +
+            'Manager Login is still available.'
+        );
+
+        return;
+    }
+
+    if (window.socGuestConnecting) {
+        return;
+    }
+
+    window.socGuestConnecting = true;
+
+    try {
+
+        $('connection').textContent =
+            'Connecting employee session...';
+
+        await signInAnonymously(auth);
 
         try {
-
-            await signInAnonymously(auth);
-
+            localStorage.removeItem(cooldownKey);
         } catch (error) {
+            console.warn(error);
+        }
 
-            if (token === epoch) {
+    } catch (error) {
+
+        console.error(
+            'Employee authentication failed:',
+            error
+        );
+
+        if (token === epoch) {
+
+            $('connection').textContent =
+                'Employee connection unavailable';
+
+            if (
+                error.code === 'auth/too-many-requests'
+            ) {
+
+                try {
+                    localStorage.setItem(
+                        cooldownKey,
+                        String(
+                            Date.now() + cooldownTime
+                        )
+                    );
+                } catch (storageError) {
+                    console.warn(storageError);
+                }
+
+                msg(
+                    'Firebase is temporarily limiting ' +
+                    'employee connections. Please try ' +
+                    'again later. Manager Login remains ' +
+                    'available.'
+                );
+
+            } else {
 
                 msg(
                     'Employee connection failed: ' +
@@ -298,9 +375,15 @@ onAuthStateChanged(auth, async user => {
 
         }
 
-        return;
+    } finally {
+
+        window.socGuestConnecting = false;
 
     }
+
+    return;
+
+}
 
 
     try {
