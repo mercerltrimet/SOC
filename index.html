@@ -1,1 +1,208 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SOC Supply Requests</title><link rel="stylesheet" href="../style.css"><header><a href="../">← SOC Applications</a><h1>SOC Supply Requests</h1><p>Security Operations Center</p></header><main><p id="message" role="status"></p><section id="login" class="panel"><h2>Employee sign in</h2><form id="loginForm"><div class="fields"><label>Email<input id="email" type="email" required autocomplete="username"></label><label>Password<input id="password" type="password" required autocomplete="current-password"></label></div><div class="bar"><button>Sign in</button><button type="button" class="secondary" id="reset">Reset password</button></div></form></section><section id="app" hidden><div class="bar"><span id="identity"></span><span id="connection"></span><button id="logout" class="secondary">Sign out</button></div><div class="stats"><div>Needs ordering<strong id="pending">0</strong></div><div>Awaiting delivery<strong id="ordered">0</strong></div><div>Received<strong id="received">0</strong></div></div><section class="panel"><h2>New supply request</h2><form id="requestForm"><div class="fields"><label>Requested by<input id="name" required maxlength="100"></label><label>Item description<input id="item" required maxlength="160"></label><label>Quantity<input id="qty" type="number" min="1" max="100000" step="1" value="1" required></label><label>Reason for request<input id="reason" required maxlength="500"></label></div><p id="duplicate" role="status"></p><button id="submit">Submit request</button></form></section><section class="panel"><div class="bar" id="tabs"><button data-tab="active" aria-pressed="true">Active requests</button><button data-tab="archive" aria-pressed="false">Received archive</button><button data-tab="history" aria-pressed="false">Supply history</button><button data-tab="all" aria-pressed="false">All requests</button></div><div class="bar"><input id="search" placeholder="Search requests or supplies" aria-label="Search"><button id="export" class="secondary" hidden>Export CSV</button></div><div class="scroll"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div></section></section></main><dialog id="edit"><form id="editForm"><h2 id="editTitle"></h2><label>Date<input id="actionDate" type="date" required></label><div class="bar"><button>Save</button><button type="button" id="cancel" class="secondary">Cancel</button></div></form></dialog><footer>SOC Supply Requests · V1.0.0</footer><script type="module" src="app.js"></script></html>
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>SOC Applications</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: #ffffff;
+            color: #222222;
+            font-family: Arial, Helvetica, sans-serif;
+        }
+
+        header {
+            text-align: center;
+            padding: 25px 20px 10px;
+        }
+
+        .brand {
+            font-size: 40px;
+            font-weight: 800;
+            letter-spacing: 8px;
+            color: #084b83;
+        }
+
+        .brand span {
+            color: #f36c21;
+        }
+
+        h1 {
+            font-size: 32px;
+            font-weight: 400;
+            margin: 18px 0 8px;
+        }
+
+        .subtitle {
+            font-size: 16px;
+            color: #666666;
+        }
+
+        main {
+            max-width: 1150px;
+            margin: 20px auto;
+            padding: 0 20px;
+        }
+
+        .section-heading {
+            border: 1px solid #dddddd;
+            border-radius: 4px;
+            padding: 17px;
+            margin-bottom: 16px;
+            font-weight: bold;
+            font-size: 16px;
+        }
+
+        .applications {
+            display: grid;
+            grid-template-columns:
+                repeat(3, minmax(0, 1fr));
+            gap: 15px 28px;
+        }
+
+        .application {
+            display: block;
+            background: #43769f;
+            color: #ffffff;
+            text-decoration: none;
+            border-radius: 4px;
+            padding: 15px;
+            min-height: 80px;
+            transition: background 0.15s,
+                        transform 0.15s;
+        }
+
+        .application:hover {
+            background: #285c86;
+            transform: translateY(-2px);
+        }
+
+        .application:focus-visible {
+            outline: 3px solid #f36c21;
+            outline-offset: 3px;
+        }
+
+        .application-title {
+            display: block;
+            font-size: 17px;
+            font-weight: bold;
+            margin-bottom: 7px;
+        }
+
+        .application-description {
+            display: block;
+            font-size: 13px;
+            font-style: italic;
+            line-height: 1.5;
+        }
+
+        footer {
+            text-align: center;
+            margin-top: 50px;
+            padding: 20px;
+            color: #888888;
+            font-size: 12px;
+        }
+
+        @media (max-width: 850px) {
+            .applications {
+                grid-template-columns:
+                    repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        @media (max-width: 550px) {
+            .applications {
+                grid-template-columns: 1fr;
+            }
+
+            .brand {
+                font-size: 32px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+
+    <div class="brand">
+        TRI<span>●</span>MET
+    </div>
+
+    <h1>SOC Applications</h1>
+
+    <div class="subtitle">
+        Security Operations Center
+    </div>
+
+</header>
+
+<main>
+
+    <div class="section-heading">
+        Available Applications
+    </div>
+
+    <div class="applications">
+
+        <!-- BLUE LIGHT PHONE CHECKS -->
+
+        <a class="application"
+           href="https://mercerltrimet.github.io/BlueLightPhoneChecks/"
+           target="_blank"
+           rel="noopener noreferrer">
+
+            <span class="application-title">
+                Blue Light Phone Checks
+            </span>
+
+            <span class="application-description">
+                Weekly phone inspections and reporting
+            </span>
+
+        </a>
+
+
+        <!-- SOC SUPPLY REQUESTS -->
+
+        <a class="application"
+           href="./supplies/">
+
+            <span class="application-title">
+                SOC Supply Requests
+            </span>
+
+            <span class="application-description">
+                Supply ordering, receiving and request history
+            </span>
+
+        </a>
+
+
+        <!-- FUTURE APPLICATIONS GO HERE -->
+
+
+    </div>
+
+</main>
+
+<footer>
+
+    Security Operations Center |
+    SOC Applications V1.0.2
+
+</footer>
+
+</body>
+</html>
