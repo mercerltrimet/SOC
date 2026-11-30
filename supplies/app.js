@@ -1,9 +1,10 @@
 
 // ============================================================
-// SOC SUPPLY REQUESTS V1.0.4
-// Anonymous employee access
-// Manager-only login
-// Preset supplies and custom items
+// SOC SUPPLY REQUESTS V1.0.7
+// No anonymous authentication
+// Employee submissions without accounts
+// Dedicated manager login
+// Manager-only deletion
 // ============================================================
 
 import {
@@ -12,7 +13,6 @@ import {
 
 import {
     getAuth,
-    signInAnonymously,
     signInWithEmailAndPassword,
     onAuthStateChanged,
     signOut,
@@ -25,6 +25,7 @@ import {
     onValue,
     push,
     set,
+    remove,
     runTransaction,
     serverTimestamp,
     get
@@ -33,7 +34,6 @@ import {
 
 // ============================================================
 // FIREBASE CONFIGURATION
-// SOC APPLICATIONS ONLY
 // ============================================================
 
 const config = {
@@ -78,16 +78,18 @@ const norm = text =>
         .replace(/\s+/g, ' ');
 
 let records = [];
-let role = '';
+let role = 'employee';
 let tab = 'active';
 let connected = false;
+let authReady = false;
 let loaded = false;
-let unsubs = [];
-let edit = null;
-let epoch = 0;
 let submitting = false;
 let signingIn = false;
 let savingEdit = false;
+let deleting = false;
+let edit = null;
+let epoch = 0;
+let stopRequests = null;
 
 const status = r =>
     r.arrived
@@ -96,29 +98,110 @@ const status = r =>
             ? 'Ordered'
             : 'Pending';
 
+function isManager() {
+    return role === 'manager' &&
+           authReady &&
+           !!auth.currentUser;
+}
+
 
 // ============================================================
 // CONNECTION STATUS
+// This listener is initialized only once.
 // ============================================================
 
 function updateControls() {
 
     $('submit').disabled =
         !connected ||
-        !loaded ||
-        !role ||
+        !authReady ||
         submitting ||
         signingIn;
 
-    $('connection').textContent = connected
-        ? loaded
-            ? '● Live connection'
-            : 'Loading requests...'
-        : '○ Connecting — saving disabled';
+    $('managerLogin').disabled =
+        signingIn || !authReady;
 
-    $('managerLogin').disabled = signingIn;
-    $('logout').disabled = signingIn;
     $('signInButton').disabled = signingIn;
+
+    $('logout').disabled =
+        signingIn ||
+        submitting ||
+        savingEdit ||
+        deleting;
+
+    $('connection').textContent =
+
+        !connected
+            ? '○ Connecting to database...'
+
+            : !authReady
+                ? 'Checking session...'
+
+                : isManager() && !loaded
+                    ? 'Loading requests...'
+
+                    : '● Live connection';
+
+}
+
+onValue(
+    ref(db, '.info/connected'),
+    snapshot => {
+
+        connected = snapshot.val() === true;
+
+        updateControls();
+
+    }
+);
+
+
+// ============================================================
+// EMPLOYEE AND MANAGER DISPLAY
+// ============================================================
+
+function updateView() {
+
+    const manager = isManager();
+
+    $('app').hidden = false;
+
+    $('managerLogin').hidden = manager;
+    $('logout').hidden = !manager;
+    $('export').hidden = !manager;
+
+    $('identity').textContent = manager
+
+        ? 'Manager Mode — ' +
+          auth.currentUser.email
+
+        : 'Employee Access';
+
+    $('identity').classList.toggle(
+        'manager-label',
+        manager
+    );
+
+    const stats = document.querySelector('.stats');
+
+    if (stats) {
+        stats.hidden = !manager;
+    }
+
+    const dashboard =
+        $('tabs').closest('section');
+
+    if (dashboard) {
+        dashboard.hidden = !manager;
+    }
+
+    if (manager) {
+        $('login').hidden = true;
+    }
+
+    updateControls();
+    render();
+    duplicateWarning();
 
 }
 
@@ -132,7 +215,9 @@ $('managerLogin').onclick = () => {
     $('login').hidden = !$('login').hidden;
 
     if (!$('login').hidden) {
+
         $('email').focus();
+
     }
 
 };
@@ -146,21 +231,18 @@ $('closeLogin').onclick = () => {
 
 
 // ============================================================
-// MANAGER AUTHENTICATION
+// MANAGER LOGIN
 // ============================================================
 
 $('loginForm').onsubmit = async e => {
 
     e.preventDefault();
 
-    if (signingIn) return;
+    if (signingIn || !authReady) return;
 
     signingIn = true;
 
     updateControls();
-
-    const email = $('email').value.trim();
-    const password = $('password').value;
 
     try {
 
@@ -168,8 +250,8 @@ $('loginForm').onsubmit = async e => {
 
         await signInWithEmailAndPassword(
             auth,
-            email,
-            password
+            $('email').value.trim(),
+            $('password').value
         );
 
         $('password').value = '';
@@ -198,21 +280,31 @@ $('reset').onclick = async () => {
     const email = $('email').value.trim();
 
     if (!email) {
-        return msg('Enter your manager email first.');
+
+        return msg(
+            'Enter your manager email first.'
+        );
+
     }
 
     try {
 
-        await sendPasswordResetEmail(auth, email);
+        await sendPasswordResetEmail(
+            auth,
+            email
+        );
 
         msg(
-            'If the account is eligible, ' +
-            'a password reset email has been requested.'
+            'If eligible, a password reset email ' +
+            'has been requested.'
         );
 
     } catch (error) {
 
-        msg('Password reset failed: ' + error.message);
+        msg(
+            'Password reset failed: ' +
+            error.message
+        );
 
     }
 
@@ -221,19 +313,27 @@ $('reset').onclick = async () => {
 
 // ============================================================
 // MANAGER LOGOUT
-// Returns automatically to employee mode.
+// Returns directly to employee mode.
+// No anonymous authentication.
 // ============================================================
 
 $('logout').onclick = async () => {
 
-    if (signingIn) return;
+    if (
+        signingIn ||
+        submitting ||
+        savingEdit ||
+        deleting
+    ) return;
 
     try {
+
+        await signOut(auth);
 
         $('login').hidden = true;
         $('password').value = '';
 
-        await signOut(auth);
+        msg('Returned to Employee Access.');
 
     } catch (error) {
 
@@ -245,291 +345,172 @@ $('logout').onclick = async () => {
 
 
 // ============================================================
-// AUTHENTICATION AND USER PERMISSIONS
+// AUTHENTICATION STATE
 // ============================================================
 
 onAuthStateChanged(auth, async user => {
 
     const token = ++epoch;
 
-    unsubs.forEach(stop => stop());
+    authReady = false;
 
-    unsubs = [];
-    role = '';
+    if (stopRequests) {
+
+        stopRequests();
+
+        stopRequests = null;
+
+    }
+
+    role = 'employee';
     records = [];
-    connected = false;
     loaded = false;
     edit = null;
 
-    $('identity').textContent = 'Connecting...';
-    $('identity').classList.remove('manager-label');
-
-    $('managerLogin').hidden = false;
-    $('logout').hidden = true;
-    $('export').hidden = true;
-
     if ($('edit').open) {
+
         $('edit').close();
+
     }
 
-    updateControls();
-    render();
+    updateView();
 
 
-    // No existing session:
-    // Automatically create an anonymous employee session.
+    // EMPLOYEE MODE
+    // No Firebase account is created.
 
-   
-if (!user) {
+    if (!user) {
 
-    const cooldownKey = 'soc_guest_cooldown';
-    const cooldownTime = 15 * 60 * 1000;
+        authReady = true;
 
-    let retryAfter = 0;
-
-    try {
-        retryAfter = Number(
-            localStorage.getItem(cooldownKey) || 0
-        );
-    } catch (error) {
-        console.warn(error);
-    }
-
-    $('identity').textContent = 'Employee Access';
-
-    if (Date.now() < retryAfter) {
-
-        $('connection').textContent =
-            'Temporarily disconnected';
-
-        msg(
-            'Firebase has temporarily limited new ' +
-            'employee connections. Please try again later. ' +
-            'Manager Login is still available.'
-        );
+        updateView();
 
         return;
+
     }
 
-    if (window.socGuestConnecting) {
-        return;
-    }
 
-    window.socGuestConnecting = true;
+    // Clear an old anonymous session if one exists.
+    // Do not create a replacement session.
 
-    try {
-
-        $('connection').textContent =
-            'Connecting employee session...';
-
-        await signInAnonymously(auth);
+    if (user.isAnonymous) {
 
         try {
-            localStorage.removeItem(cooldownKey);
-        } catch (error) {
-            console.warn(error);
-        }
-
-    } catch (error) {
-
-        console.error(
-            'Employee authentication failed:',
-            error
-        );
-
-        if (token === epoch) {
-
-            $('connection').textContent =
-                'Employee connection unavailable';
-
-            if (
-                error.code === 'auth/too-many-requests'
-            ) {
-
-                try {
-                    localStorage.setItem(
-                        cooldownKey,
-                        String(
-                            Date.now() + cooldownTime
-                        )
-                    );
-                } catch (storageError) {
-                    console.warn(storageError);
-                }
-
-                msg(
-                    'Firebase is temporarily limiting ' +
-                    'employee connections. Please try ' +
-                    'again later. Manager Login remains ' +
-                    'available.'
-                );
-
-            } else {
-
-                msg(
-                    'Employee connection failed: ' +
-                    error.message
-                );
-
-            }
-
-        }
-
-    } finally {
-
-        window.socGuestConnecting = false;
-
-    }
-
-    return;
-
-}
-
-
-    try {
-
-        // Anonymous users receive employee access.
-
-        if (user.isAnonymous) {
-
-            role = 'employee';
-
-        } else {
-
-            // Existing registered users retain their roles.
-
-            const snap = await get(
-                ref(db, 'soc/users/' + user.uid)
-            );
-
-            if (token !== epoch) return;
-
-            role = snap.val()?.role || '';
-
-        }
-
-
-        if (!['employee', 'manager'].includes(role)) {
 
             await signOut(auth);
 
-            msg('This account has no authorized role.');
+        } catch (error) {
+
+            msg(
+                'Unable to clear old session: ' +
+                error.message
+            );
+
+        }
+
+        return;
+
+    }
+
+
+    // CHECK EXISTING MANAGER ACCOUNT
+
+    try {
+
+        const snapshot = await get(
+
+            ref(
+                db,
+                'soc/users/' + user.uid
+            )
+
+        );
+
+        if (token !== epoch) return;
+
+        const accountRole =
+            snapshot.val()?.role || '';
+
+        if (accountRole !== 'manager') {
+
+            await signOut(auth);
+
+            msg(
+                'This account does not have ' +
+                'manager permissions.'
+            );
 
             return;
 
         }
 
+        role = 'manager';
+        authReady = true;
 
-        if (token !== epoch) return;
-
-
-        // MANAGER VIEW
-
-        if (role === 'manager') {
-
-            $('identity').textContent =
-                'Manager Mode — ' + user.email;
-
-            $('identity').classList.add(
-                'manager-label'
-            );
-
-            $('managerLogin').hidden = true;
-            $('logout').hidden = false;
-            $('export').hidden = false;
-            $('login').hidden = true;
-
-        } else {
-
-            // STANDARD EMPLOYEE VIEW
-
-            $('identity').textContent =
-                'Employee Access';
-
-            $('managerLogin').hidden = false;
-            $('logout').hidden = true;
-            $('export').hidden = true;
-
-        }
-
-        if (!user.isAnonymous && !$('name').value) {
+        if (!$('name').value.trim()) {
 
             $('name').value =
                 user.email?.split('@')[0] || '';
 
         }
 
-        msg('');
+        updateView();
+
+        msg('Manager login successful.');
 
 
-        // LIVE FIREBASE CONNECTION
+        // MANAGER LIVE DATABASE LISTENER
 
-        unsubs.push(
+        stopRequests = onValue(
 
-            onValue(
-                ref(db, '.info/connected'),
-                snap => {
+            ref(db, base),
 
-                    if (token !== epoch) return;
+            snapshot => {
 
-                    connected = snap.val() === true;
+                if (token !== epoch) return;
 
-                    updateControls();
+                records = Object.entries(
 
-                }
-            )
+                    snapshot.val() || {}
 
-        );
+                ).map(
 
+                    ([id, record]) => ({
+                        ...record,
+                        id
+                    })
 
-        // LIVE SUPPLY REQUESTS
+                ).sort(
 
-        unsubs.push(
+                    (a, b) =>
+                        b.createdAt - a.createdAt
 
-            onValue(
-                ref(db, base),
+                );
 
-                snap => {
+                loaded = true;
 
-                    if (token !== epoch) return;
+                render();
+                updateControls();
+                duplicateWarning();
 
-                    records = Object.entries(
-                        snap.val() || {}
-                    ).map(
-                        ([id, record]) => ({
-                            ...record,
-                            id
-                        })
-                    ).sort(
-                        (a, b) =>
-                            b.createdAt - a.createdAt
-                    );
+            },
 
-                    loaded = true;
+            error => {
 
-                    render();
-                    updateControls();
-                    duplicateWarning();
+                if (token !== epoch) return;
 
-                },
+                records = [];
+                loaded = false;
 
-                error => {
+                render();
+                updateControls();
 
-                    if (token !== epoch) return;
+                msg(
+                    'Database read failed: ' +
+                    error.message
+                );
 
-                    loaded = false;
-                    records = [];
-
-                    updateControls();
-                    render();
-
-                    msg(
-                        'Database read failed: ' +
-                        error.message
-                    );
-
-                }
-            )
+            }
 
         );
 
@@ -537,10 +518,20 @@ if (!user) {
 
         if (token !== epoch) return;
 
-        role = '';
-        updateControls();
+        role = 'employee';
 
-        msg('Access failed: ' + error.message);
+        updateView();
+
+        try {
+            await signOut(auth);
+        } catch (logoutError) {
+            console.error(logoutError);
+        }
+
+        msg(
+            'Manager access failed: ' +
+            error.message
+        );
 
     }
 
@@ -565,13 +556,13 @@ function selectedItem() {
 
 }
 
-
 $('itemSelect').onchange = () => {
 
     const other =
         $('itemSelect').value === '__other__';
 
     $('otherField').hidden = !other;
+
     $('otherItem').required = other;
 
     if (other) {
@@ -588,25 +579,28 @@ $('itemSelect').onchange = () => {
 
 };
 
-
 $('otherItem').oninput = duplicateWarning;
 
 
 // ============================================================
-// DUPLICATE REQUEST WARNING
+// DUPLICATE WARNING
+// Available to managers with access to request history.
 // ============================================================
 
 function duplicateWarning() {
 
     const item = selectedItem();
 
-    const duplicate = item && records.some(
+    const duplicate =
+        isManager() &&
+        item &&
+        records.some(
 
-        r =>
-            !r.arrived &&
-            norm(r.item) === norm(item)
+            r =>
+                !r.arrived &&
+                norm(r.item) === norm(item)
 
-    );
+        );
 
     $('duplicate').textContent = duplicate
 
@@ -619,6 +613,7 @@ function duplicateWarning() {
 
 // ============================================================
 // SUBMIT SUPPLY REQUEST
+// Employees do not require authentication.
 // ============================================================
 
 $('requestForm').onsubmit = async e => {
@@ -627,11 +622,9 @@ $('requestForm').onsubmit = async e => {
 
     if (
         !connected ||
-        !loaded ||
-        !role ||
+        !authReady ||
         submitting ||
-        signingIn ||
-        !auth.currentUser
+        signingIn
     ) return;
 
     const item = selectedItem();
@@ -649,6 +642,18 @@ $('requestForm').onsubmit = async e => {
     }
 
     if (
+        item.length > 160 ||
+        name.length > 100 ||
+        reason.length > 500
+    ) {
+
+        return msg(
+            'One or more fields exceed the allowed length.'
+        );
+
+    }
+
+    if (
         !Number.isInteger(quantity) ||
         quantity < 1 ||
         quantity > 100000
@@ -658,13 +663,15 @@ $('requestForm').onsubmit = async e => {
 
     }
 
-    const duplicate = records.some(
+    const duplicate =
+        isManager() &&
+        records.some(
 
-        r =>
-            !r.arrived &&
-            norm(r.item) === norm(item)
+            r =>
+                !r.arrived &&
+                norm(r.item) === norm(item)
 
-    );
+        );
 
     if (
         duplicate &&
@@ -678,7 +685,8 @@ $('requestForm').onsubmit = async e => {
 
     updateControls();
 
-    const uid = auth.currentUser.uid;
+    const uid =
+        auth.currentUser?.uid || 'guest';
 
     try {
 
@@ -703,11 +711,8 @@ $('requestForm').onsubmit = async e => {
 
         });
 
-
-        // Clear form after successful save.
-        // Keep the employee name populated.
-
         $('itemSelect').value = '';
+
         $('otherItem').value = '';
         $('otherField').hidden = true;
         $('otherItem').required = false;
@@ -716,7 +721,10 @@ $('requestForm').onsubmit = async e => {
         $('qty').value = '1';
         $('duplicate').textContent = '';
 
-        msg('Supply request saved successfully.');
+        msg(
+            'Supply request saved successfully: ' +
+            item
+        );
 
     } catch (error) {
 
@@ -748,7 +756,6 @@ function cell(tr, value) {
     return td;
 
 }
-
 
 function headers(names) {
 
@@ -849,7 +856,7 @@ function history() {
 
         if (r.arrived) {
 
-            value.quantity += r.quantity;
+            value.quantity += Number(r.quantity);
 
         }
 
@@ -873,28 +880,37 @@ function history() {
 
 function render() {
 
-    $('pending').textContent = records.filter(
-
-        r => !r.ordered && !r.arrived
-
-    ).length;
-
-    $('ordered').textContent = records.filter(
-
-        r => r.ordered && !r.arrived
-
-    ).length;
-
-    $('received').textContent = records.filter(
-
-        r => r.arrived
-
-    ).length;
-
     $('rows').replaceChildren();
 
+    if (!isManager()) {
 
-    // SUPPLY HISTORY TAB
+        $('pending').textContent = '0';
+        $('ordered').textContent = '0';
+        $('received').textContent = '0';
+
+        $('head').replaceChildren();
+
+        return;
+
+    }
+
+    $('pending').textContent =
+        records.filter(
+            r => !r.ordered && !r.arrived
+        ).length;
+
+    $('ordered').textContent =
+        records.filter(
+            r => r.ordered && !r.arrived
+        ).length;
+
+    $('received').textContent =
+        records.filter(
+            r => r.arrived
+        ).length;
+
+
+    // SUPPLY HISTORY
 
     if (tab === 'history') {
 
@@ -931,10 +947,15 @@ function render() {
                 document.createElement('tr');
 
             const td = cell(
+
                 tr,
+
                 loaded
+
                     ? 'No supply history found.'
+
                     : 'Loading requests...'
+
             );
 
             td.colSpan = 4;
@@ -949,7 +970,7 @@ function render() {
 
 
     // REQUEST TABLE
-    // Internal Request IDs are not displayed.
+    // Internal request IDs remain hidden.
 
     headers([
 
@@ -961,10 +982,7 @@ function render() {
         'Date ordered',
         'Date arrived',
         'Status',
-
-        ...(role === 'manager'
-            ? ['Action']
-            : [])
+        'Actions'
 
     ]);
 
@@ -990,30 +1008,47 @@ function render() {
             status(r).toLowerCase();
 
 
-        // MANAGER-ONLY CONTROLS
+        // ORDER / RECEIVE / REOPEN BUTTON
 
-        if (role === 'manager') {
+        const actions = cell(tr, '');
 
-            const td = cell(tr, '');
+        actions.style.whiteSpace = 'nowrap';
 
-            const button =
-                document.createElement('button');
+        const actionButton =
+            document.createElement('button');
 
-            button.textContent = r.arrived
+        actionButton.textContent = r.arrived
 
-                ? 'Reopen'
+            ? 'Reopen'
 
-                : r.ordered
+            : r.ordered
 
-                    ? 'Receive'
+                ? 'Receive'
 
-                    : 'Order';
+                : 'Order';
 
-            button.onclick = () => startEdit(r);
+        actionButton.onclick = () =>
+            startEdit(r);
 
-            td.append(button);
+        actions.append(actionButton);
 
-        }
+
+        // MANAGER DELETE BUTTON
+
+        const deleteButton =
+            document.createElement('button');
+
+        deleteButton.textContent = 'Delete';
+
+        deleteButton.style.background = '#b91c1c';
+        deleteButton.style.color = '#ffffff';
+        deleteButton.style.marginLeft = '6px';
+        deleteButton.style.borderColor = '#b91c1c';
+
+        deleteButton.onclick = () =>
+            deleteRequest(r);
+
+        actions.append(deleteButton);
 
         $('rows').append(tr);
 
@@ -1039,8 +1074,7 @@ function render() {
 
         );
 
-        td.colSpan =
-            role === 'manager' ? 9 : 8;
+        td.colSpan = 9;
 
         $('rows').append(tr);
 
@@ -1054,6 +1088,8 @@ function render() {
 // ============================================================
 
 $('tabs').onclick = e => {
+
+    if (!isManager()) return;
 
     if (!e.target.dataset.tab) return;
 
@@ -1080,7 +1116,6 @@ $('tabs').onclick = e => {
 
 };
 
-
 $('search').oninput = render;
 
 
@@ -1090,7 +1125,7 @@ $('search').oninput = render;
 
 function startEdit(r) {
 
-    if (role !== 'manager') return;
+    if (!isManager()) return;
 
     if (!connected || !loaded) {
 
@@ -1100,12 +1135,12 @@ function startEdit(r) {
 
     }
 
-    if (savingEdit) return;
+    if (savingEdit || deleting) return;
 
     edit = { ...r };
 
 
-    // REOPEN ARCHIVED REQUEST
+    // REOPEN RECEIVED REQUEST
 
     if (r.arrived) {
 
@@ -1114,6 +1149,10 @@ function startEdit(r) {
         ) {
 
             saveEdit('');
+
+        } else {
+
+            edit = null;
 
         }
 
@@ -1140,7 +1179,6 @@ function startEdit(r) {
 
 }
 
-
 $('cancel').onclick = () => {
 
     $('edit').close();
@@ -1148,7 +1186,6 @@ $('cancel').onclick = () => {
     edit = null;
 
 };
-
 
 $('editForm').onsubmit = e => {
 
@@ -1173,12 +1210,14 @@ async function saveEdit(date) {
         !old ||
         !connected ||
         !loaded ||
-        role !== 'manager' ||
-        !auth.currentUser ||
-        savingEdit
+        !isManager() ||
+        savingEdit ||
+        deleting
     ) return;
 
     savingEdit = true;
+
+    updateControls();
 
     const uid = auth.currentUser.uid;
 
@@ -1215,6 +1254,7 @@ async function saveEdit(date) {
                     ),
 
                     updatedBy: uid,
+
                     updatedAt: serverTimestamp()
 
                 };
@@ -1229,7 +1269,7 @@ async function saveEdit(date) {
 
             result.committed
 
-                ? 'Request updated.'
+                ? 'Request updated successfully.'
 
                 : 'Request changed elsewhere. ' +
                   'Please select it again.'
@@ -1243,8 +1283,96 @@ async function saveEdit(date) {
     } finally {
 
         savingEdit = false;
-
         edit = null;
+
+        updateControls();
+
+    }
+
+}
+
+
+// ============================================================
+// MANAGER DELETE REQUEST
+// Permanently removes only the selected record.
+// ============================================================
+
+async function deleteRequest(record) {
+
+    if (!isManager()) {
+
+        return msg(
+            'Manager access is required.'
+        );
+
+    }
+
+    if (!connected || !loaded) {
+
+        return msg(
+            'Offline. Unable to delete request.'
+        );
+
+    }
+
+    if (deleting || savingEdit) return;
+
+    const confirmed = confirm(
+
+        'PERMANENTLY DELETE REQUEST?\n\n' +
+
+        'Item: ' + record.item + '\n' +
+
+        'Quantity: ' + record.quantity + '\n' +
+
+        'Requested by: ' +
+        record.requestedBy + '\n\n' +
+
+        'This request will be removed from ' +
+        'all views, archives and supply history.\n\n' +
+
+        'This action cannot be undone.'
+
+    );
+
+    if (!confirmed) return;
+
+    deleting = true;
+
+    updateControls();
+
+    try {
+
+        await remove(
+
+            ref(
+                db,
+                base + '/' + record.id
+            )
+
+        );
+
+        msg(
+
+            'Request deleted: ' +
+            record.item
+
+        );
+
+    } catch (error) {
+
+        msg(
+
+            'Delete failed: ' +
+            error.message
+
+        );
+
+    } finally {
+
+        deleting = false;
+
+        updateControls();
 
     }
 
@@ -1257,7 +1385,7 @@ async function saveEdit(date) {
 
 $('export').onclick = () => {
 
-    if (role !== 'manager') return;
+    if (!isManager() || !loaded) return;
 
     const rows = tab === 'history'
 
@@ -1326,7 +1454,9 @@ $('export').onclick = () => {
             }
 
             return '"' +
+
                 text.replaceAll('"', '""') +
+
                 '"';
 
         }).join(',')
@@ -1366,5 +1496,12 @@ $('export').onclick = () => {
 
 
 // ============================================================
-// END OF SOC SUPPLY REQUESTS V1.0.4
+// INITIAL DISPLAY
+// ============================================================
+
+updateView();
+
+
+// ============================================================
+// END OF SOC SUPPLY REQUESTS V1.0.7
 // ============================================================
