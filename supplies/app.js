@@ -1,39 +1,12 @@
 
 // ============================================================
-// SOC SUPPLY REQUESTS V1.0.0
-// Security Operations Center
+// SOC SUPPLY REQUESTS V1.0.3
+// Complete application - Request ID removed from display
 // ============================================================
 
-// FIREBASE IMPORTS
-
-import {
-    initializeApp
-} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
-
-import {
-    getAuth,
-    signInWithEmailAndPassword,
-    onAuthStateChanged,
-    signOut,
-    sendPasswordResetEmail
-} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
-
-import {
-    getDatabase,
-    ref,
-    onValue,
-    push,
-    set,
-    runTransaction,
-    serverTimestamp,
-    get
-} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
-
-
-// ============================================================
-// FIREBASE CONFIGURATION
-// SOC APPLICATIONS ONLY
-// ============================================================
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+import { getDatabase, ref, onValue, push, set, runTransaction, serverTimestamp, get } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
 
 const config = {
     apiKey: 'AIzaSyBAprn7WzVmbkob-v14kNpBYUYizNmW3ZA',
@@ -48,13 +21,7 @@ const config = {
 const app = initializeApp(config);
 const auth = getAuth(app);
 const db = getDatabase(app);
-
 const base = 'soc/supply_requests';
-
-
-// ============================================================
-// APPLICATION VARIABLES
-// ============================================================
 
 const $ = id => document.getElementById(id);
 
@@ -90,30 +57,26 @@ const status = r =>
 
 
 // ============================================================
-// LIVE CONNECTION STATUS
+// CONNECTION STATUS
 // ============================================================
 
 function updateControls() {
-
     $('submit').disabled = !connected || !role;
 
     $('connection').textContent = connected
         ? '● Live connection'
         : '○ Offline — saving disabled';
-
 }
 
 
 // ============================================================
-// USER LOGIN
+// LOGIN
 // ============================================================
 
 $('loginForm').onsubmit = async e => {
-
     e.preventDefault();
 
     try {
-
         msg('');
 
         await signInWithEmailAndPassword(
@@ -125,11 +88,8 @@ $('loginForm').onsubmit = async e => {
         $('password').value = '';
 
     } catch (e) {
-
         msg('Sign-in failed: ' + e.message);
-
     }
-
 };
 
 
@@ -138,9 +98,7 @@ $('loginForm').onsubmit = async e => {
 // ============================================================
 
 $('reset').onclick = async () => {
-
     try {
-
         await sendPasswordResetEmail(
             auth,
             $('email').value.trim()
@@ -152,18 +110,15 @@ $('reset').onclick = async () => {
         );
 
     } catch (e) {
-
         msg(e.message);
-
     }
-
 };
 
 $('logout').onclick = () => signOut(auth);
 
 
 // ============================================================
-// AUTHENTICATION AND USER PERMISSIONS
+// AUTHENTICATION AND USER ROLES
 // ============================================================
 
 onAuthStateChanged(auth, async user => {
@@ -189,7 +144,6 @@ onAuthStateChanged(auth, async user => {
     if (!user) return;
 
     try {
-
         const snap = await get(
             ref(db, 'soc/users/' + user.uid)
         );
@@ -199,7 +153,6 @@ onAuthStateChanged(auth, async user => {
         role = snap.val()?.role || '';
 
         if (!['employee', 'manager'].includes(role)) {
-
             msg(
                 'Account not authorized. ' +
                 'Ask your administrator to assign a role.'
@@ -207,7 +160,6 @@ onAuthStateChanged(auth, async user => {
 
             await signOut(auth);
             return;
-
         }
 
         $('identity').textContent =
@@ -224,28 +176,20 @@ onAuthStateChanged(auth, async user => {
 
         render();
 
-        // Monitor Firebase connection.
-
         unsubs.push(
             onValue(
                 ref(db, '.info/connected'),
                 s => {
-
                     connected = s.val() === true;
-
                     updateControls();
-
                 }
             )
         );
-
-        // Live supply request synchronization.
 
         unsubs.push(
             onValue(
                 ref(db, base),
                 s => {
-
                     records = Object.entries(
                         s.val() || {}
                     ).map(
@@ -255,7 +199,6 @@ onAuthStateChanged(auth, async user => {
                     );
 
                     render();
-
                 },
                 e => msg(
                     'Database read failed: ' + e.message
@@ -264,17 +207,11 @@ onAuthStateChanged(auth, async user => {
         );
 
     } catch (e) {
-
         if (token === epoch) {
-
             msg(e.message);
-
             await signOut(auth);
-
         }
-
     }
-
 });
 
 
@@ -293,12 +230,11 @@ $('item').oninput = () => {
     $('duplicate').textContent = duplicate
         ? 'An active request for this item already exists.'
         : '';
-
 };
 
 
 // ============================================================
-// SUBMIT NEW SUPPLY REQUEST
+// SUBMIT SUPPLY REQUEST
 // ============================================================
 
 $('requestForm').onsubmit = async e => {
@@ -312,13 +248,12 @@ $('requestForm').onsubmit = async e => {
     const reason = $('reason').value.trim();
 
     if (!item || !name || !reason) {
-
         return msg('Please complete all fields.');
-
     }
 
     const duplicate = records.some(
-        r => !r.arrived && norm(r.item) === norm(item)
+        r => !r.arrived &&
+        norm(r.item) === norm(item)
     );
 
     if (
@@ -328,22 +263,15 @@ $('requestForm').onsubmit = async e => {
             'Submit another?'
         )
     ) {
-
         return;
-
     }
 
     $('submit').disabled = true;
 
     try {
-
-        // Creates an individual record.
-        // Does not overwrite existing requests.
-
         const r = push(ref(db, base));
 
         await set(r, {
-
             requestedBy: name,
             item: item,
             quantity: Number($('qty').value),
@@ -358,7 +286,6 @@ $('requestForm').onsubmit = async e => {
 
             updatedBy: auth.currentUser.uid,
             updatedAt: serverTimestamp()
-
         });
 
         $('item').value = '';
@@ -369,15 +296,11 @@ $('requestForm').onsubmit = async e => {
         msg('Request saved.');
 
     } catch (e) {
-
         msg('Save failed: ' + e.message);
 
     } finally {
-
         updateControls();
-
     }
-
 };
 
 
@@ -394,7 +317,6 @@ function cell(tr, v) {
     tr.append(td);
 
     return td;
-
 }
 
 
@@ -411,11 +333,9 @@ function headers(names) {
         th.textContent = n;
 
         tr.append(th);
-
     }
 
     $('head').append(tr);
-
 }
 
 
@@ -442,7 +362,6 @@ function matching() {
         &&
 
         norm([
-
             r.id,
             r.item,
             r.requestedBy,
@@ -451,11 +370,8 @@ function matching() {
             r.ordered,
             r.arrived,
             status(r)
-
         ].join(' ')).includes(q)
-
     );
-
 }
 
 
@@ -472,45 +388,35 @@ function history() {
         const k = norm(r.item);
 
         const v = map.get(k) || {
-
             item: r.item,
             ordered: '',
             arrived: '',
             quantity: 0
-
         };
 
         if (r.ordered > v.ordered) {
-
             v.ordered = r.ordered;
-
         }
 
         if (r.arrived > v.arrived) {
-
             v.arrived = r.arrived;
-
         }
 
         if (r.arrived) {
-
             v.quantity += r.quantity;
-
         }
 
         map.set(k, v);
-
     }
 
     return [...map.values()].sort(
         (a, b) => a.item.localeCompare(b.item)
     );
-
 }
 
 
 // ============================================================
-// RENDER APPLICATION DASHBOARD
+// RENDER DASHBOARD
 // ============================================================
 
 function render() {
@@ -538,12 +444,10 @@ function render() {
     if (tab === 'history') {
 
         headers([
-
             'Item',
             'Last ordered',
             'Last received',
             'Total received'
-
         ]);
 
         for (const r of history()) {
@@ -551,7 +455,6 @@ function render() {
             const tr = document.createElement('tr');
 
             [
-
                 r.item,
                 r.ordered || '—',
                 r.arrived || '—',
@@ -560,97 +463,93 @@ function render() {
             ].forEach(v => cell(tr, v));
 
             $('rows').append(tr);
-
         }
 
         return;
-
     }
 
 
     // REQUEST TABLE HEADERS
+    // Request ID intentionally removed.
 
-headers([
+    headers([
+        'Date requested',
+        'Requested by',
+        'Item description',
+        'Quantity',
+        'Reason for request',
+        'Date ordered',
+        'Date arrived',
+        'Status',
 
-    'Date requested',
-    'Requested by',
-    'Item description',
-    'Quantity',
-    'Reason for request',
-    'Date ordered',
-    'Date arrived',
-    'Status',
-
-    ...(role === 'manager' ? ['Action'] : [])
-
-]);
+        ...(role === 'manager' ? ['Action'] : [])
+    ]);
 
 
     // REQUEST TABLE ROWS
-// REQUEST TABLE ROWS
 
-for (const r of matching()) {
+    for (const r of matching()) {
 
-    const tr = document.createElement('tr');
+        const tr = document.createElement('tr');
 
-    [
+        [
+            r.requested,
+            r.requestedBy,
+            r.item,
+            r.quantity,
+            r.reason,
+            r.ordered || '—',
+            r.arrived || '—'
 
-        r.requested,
-        r.requestedBy,
-        r.item,
-        r.quantity,
-        r.reason,
-        r.ordered || '—',
-        r.arrived || '—'
+        ].forEach(v => cell(tr, v));
 
-    ].forEach(v => cell(tr, v));
+        cell(tr, status(r)).className =
+            status(r).toLowerCase();
 
-    cell(tr, status(r)).className =
-        status(r).toLowerCase();
 
-    // MANAGER CONTROLS
+        // MANAGER CONTROLS
 
-    if (role === 'manager') {
+        if (role === 'manager') {
 
-        const td = cell(tr, '');
+            const td = cell(tr, '');
 
-        const b = document.createElement('button');
+            const b = document.createElement('button');
 
-        b.textContent = r.arrived
-            ? 'Reopen'
-            : r.ordered
-                ? 'Receive'
-                : 'Order';
+            b.textContent = r.arrived
+                ? 'Reopen'
+                : r.ordered
+                    ? 'Receive'
+                    : 'Order';
 
-        b.onclick = () => startEdit(r);
+            b.onclick = () => startEdit(r);
 
-        td.append(b);
+            td.append(b);
+        }
 
+        $('rows').append(tr);
     }
 
-    $('rows').append(tr);
 
-}
-       // EMPTY TABLE MESSAGE
+    // EMPTY TABLE MESSAGE
 
     if (!$('rows').children.length) {
 
         const tr = document.createElement('tr');
 
-        const td = cell(tr, 'No matching requests.');
+        const td = cell(
+            tr,
+            'No matching requests.'
+        );
 
-        td.colSpan = role === 'manager' ? 9 : 8;
+        td.colSpan =
+            role === 'manager' ? 9 : 8;
 
         $('rows').append(tr);
-
     }
 
-} // Closes the render() function
+}
 
 
-// ============================================================
-// APPLICATION TABS
-// ============================================================
 // ============================================================
 // APPLICATION TABS
 // ============================================================
@@ -664,16 +563,13 @@ $('tabs').onclick = e => {
     for (
         const b of $('tabs').querySelectorAll('button')
     ) {
-
         b.setAttribute(
             'aria-pressed',
             String(b.dataset.tab === tab)
         );
-
     }
 
     render();
-
 };
 
 $('search').oninput = render;
@@ -686,11 +582,9 @@ $('search').oninput = render;
 function startEdit(r) {
 
     if (!connected) {
-
         return msg(
             'Offline. Try again when connected.'
         );
-
     }
 
     edit = { ...r };
@@ -703,20 +597,16 @@ function startEdit(r) {
         if (
             confirm('Reopen this received request?')
         ) {
-
             saveEdit('');
-
         }
 
         return;
-
     }
 
 
-    // SELECT ORDERED OR RECEIVED DATE
+    // ORDER OR RECEIVE DATE
 
     $('editTitle').textContent =
-
         (r.ordered ? 'Receive: ' : 'Order: ') +
         r.item;
 
@@ -728,14 +618,11 @@ function startEdit(r) {
     $('actionDate').max = today();
 
     $('edit').showModal();
-
 }
 
 
 $('cancel').onclick = () => {
-
     $('edit').close();
-
 };
 
 
@@ -746,7 +633,6 @@ $('editForm').onsubmit = e => {
     saveEdit($('actionDate').value);
 
     $('edit').close();
-
 };
 
 
@@ -779,11 +665,9 @@ async function saveEdit(date) {
                 ) return;
 
                 return {
-
                     ...r,
 
                     ...(
-
                         old.arrived
 
                             ? { arrived: '' }
@@ -793,43 +677,35 @@ async function saveEdit(date) {
                                 ? { arrived: date }
 
                                 : { ordered: date }
-
                     ),
 
                     updatedBy: auth.currentUser.uid,
 
                     updatedAt: serverTimestamp()
-
                 };
 
             },
 
             { applyLocally: false }
-
         );
 
         msg(
-
             result.committed
-
                 ? 'Request updated.'
-
                 : 'Request changed elsewhere; ' +
                   'please refresh your selection.'
-
         );
 
     } catch (e) {
 
         msg('Update failed: ' + e.message);
-
     }
-
 }
 
 
 // ============================================================
 // CSV EXPORT
+// Request ID intentionally removed.
 // ============================================================
 
 $('export').onclick = () => {
@@ -846,12 +722,10 @@ $('export').onclick = () => {
             ],
 
             ...history().map(r => [
-
                 r.item,
                 r.ordered,
                 r.arrived,
                 r.quantity
-
             ])
 
         ]
@@ -859,8 +733,6 @@ $('export').onclick = () => {
         : [
 
             [
-
-                'Request ID',
                 'Date requested',
                 'Requested by',
                 'Item',
@@ -869,12 +741,9 @@ $('export').onclick = () => {
                 'Date ordered',
                 'Date arrived',
                 'Status'
-
             ],
 
             ...matching().map(r => [
-
-                r.id,
                 r.requested,
                 r.requestedBy,
                 r.item,
@@ -883,7 +752,6 @@ $('export').onclick = () => {
                 r.ordered,
                 r.arrived,
                 status(r)
-
             ])
 
         ];
@@ -895,12 +763,12 @@ $('export').onclick = () => {
             let s = String(v ?? '');
 
             if (/^[\s]*[=+\-@]/.test(s)) {
-
                 s = "'" + s;
-
             }
 
-            return '"' + s.replaceAll('"', '""') + '"';
+            return '"' +
+                s.replaceAll('"', '""') +
+                '"';
 
         }).join(',')
 
@@ -909,34 +777,27 @@ $('export').onclick = () => {
     const url = URL.createObjectURL(
 
         new Blob(
-
             ['\ufeff', csv],
-
             { type: 'text/csv' }
-
         )
-
     );
 
     const a = document.createElement('a');
 
     a.href = url;
 
-    a.download = 'SOC-supplies-' + today() + '.csv';
+    a.download =
+        'SOC-supplies-' + today() + '.csv';
 
     a.click();
 
     setTimeout(
-
         () => URL.revokeObjectURL(url),
-
         1000
-
     );
-
 };
 
 
 // ============================================================
-// END OF SOC SUPPLY REQUESTS V1.0.0
+// END OF SOC SUPPLY REQUESTS V1.0.3
 // ============================================================
