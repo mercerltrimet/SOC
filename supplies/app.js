@@ -570,87 +570,80 @@ function render() {
 
     // REQUEST TABLE HEADERS
 
-    headers([
+headers([
 
-        'Request ID',
-        'Date requested',
-        'Requested by',
-        'Item description',
-        'Quantity',
-        'Reason for request',
-        'Date ordered',
-        'Date arrived',
-        'Status',
+    'Date requested',
+    'Requested by',
+    'Item description',
+    'Quantity',
+    'Reason for request',
+    'Date ordered',
+    'Date arrived',
+    'Status',
 
-        ...(role === 'manager' ? ['Action'] : [])
+    ...(role === 'manager' ? ['Action'] : [])
 
-    ]);
+]);
 
 
     // REQUEST TABLE ROWS
+// REQUEST TABLE ROWS
 
-    for (const r of matching()) {
+for (const r of matching()) {
 
-        const tr = document.createElement('tr');
+    const tr = document.createElement('tr');
 
-        [
+    [
 
-            r.id,
-            r.requested,
-            r.requestedBy,
-            r.item,
-            r.quantity,
-            r.reason,
-            r.ordered || '—',
-            r.arrived || '—'
+        r.requested,
+        r.requestedBy,
+        r.item,
+        r.quantity,
+        r.reason,
+        r.ordered || '—',
+        r.arrived || '—'
 
-        ].forEach(v => cell(tr, v));
+    ].forEach(v => cell(tr, v));
 
-        cell(tr, status(r)).className =
-            status(r).toLowerCase();
+    cell(tr, status(r)).className =
+        status(r).toLowerCase();
 
+    // MANAGER CONTROLS
 
-        // MANAGER CONTROLS
+    if (role === 'manager') {
 
-        if (role === 'manager') {
+        const td = cell(tr, '');
 
-            const td = cell(tr, '');
+        const b = document.createElement('button');
 
-            const b = document.createElement('button');
+        b.textContent = r.arrived
+            ? 'Reopen'
+            : r.ordered
+                ? 'Receive'
+                : 'Order';
 
-            b.textContent = r.arrived
-                ? 'Reopen'
-                : r.ordered
-                    ? 'Receive'
-                    : 'Order';
+        b.onclick = () => startEdit(r);
 
-            b.onclick = () => startEdit(r);
-
-            td.append(b);
-
-        }
-
-        $('rows').append(tr);
+        td.append(b);
 
     }
 
-
-    // EMPTY TABLE MESSAGE
-
-    if (!$('rows').children.length) {
-
-        const tr = document.createElement('tr');
-
-        const td = cell(tr, 'No matching requests.');
-
-        td.colSpan = 10;
-
-        $('rows').append(tr);
-
-    }
+    $('rows').append(tr);
 
 }
+   // EMPTY TABLE MESSAGE
 
+if (!$('rows').children.length) {
+
+    const tr = document.createElement('tr');
+
+    const td = cell(tr, 'No matching requests.');
+
+    td.colSpan = role === 'manager' ? 9 : 8;
+
+    $('rows').append(tr);
+
+}
 
 // ============================================================
 // APPLICATION TABS
